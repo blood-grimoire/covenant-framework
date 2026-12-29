@@ -21,11 +21,20 @@ import os
 # persistent home volume (~/ or a path on it), never /var/lib or
 # any ephemeral root-overlay path — the original Stage 2 genesis
 # state under this path was lost when the VM's root overlay did
-# not persist (see provision_lab.py). This constant is retained
-# unchanged for the historical candidate's reproducibility; move
-# it onto the home volume, and record the move, before any future
-# candidate provisioning.
-LAB_ROOT = "/var/lib/covenant-lab"
+# not persist (see provision_lab.py).
+#
+# MOVE RECORDED (2026-12-29): LAB_ROOT moved from
+# /var/lib/covenant-lab (the historical candidate's root, retained
+# in git history at e89b6bc/a53cd43) to /home/hatch/covenant-lab
+# for the remediation candidate's fresh bootstrap, under Mike's
+# ruling of 2026-12-29 14:11 PT (fresh bootstrap steps 1-3, new
+# run + anchor identity on the persistent root). /home/hatch is
+# the persistent btrfs volume; /home/hatch itself carries
+# others-execute (traverse-only, no listing) so the role
+# identities can reach their mode-0700 state directories beneath
+# it. The move is recorded in the Grimoire book at
+# strategy/COVENANT-REMEDIATION1-BOOTSTRAP-STEPS123-RECORD-2026-12-29.md.
+LAB_ROOT = "/home/hatch/covenant-lab"
 
 # role name -> (unix user, purpose)
 IDENTITIES = {
