@@ -94,6 +94,10 @@ class FloorKeeper:
                 "ok": True, "floor_seq": 0, "anchor_seq": 0,
                 "anchor_digest": None, "floor_digest": records.ZERO_DIGEST,
                 "refusal": self.refusal,
+                "log_bytes": (
+                    os.path.getsize(self.log_path)
+                    if os.path.exists(self.log_path) else 0
+                ),
                 "torn_tail": (
                     {"length": len(self.tail),
                      "sha256": hashlib.sha256(self.tail).hexdigest()}
@@ -107,6 +111,10 @@ class FloorKeeper:
             "anchor_digest": last["anchor_digest"],
             "floor_digest": last["floor_digest"],
             "refusal": self.refusal,
+            "log_bytes": (
+                os.path.getsize(self.log_path)
+                if os.path.exists(self.log_path) else 0
+            ),
             "torn_tail": (
                 {"length": len(self.tail),
                  "sha256": hashlib.sha256(self.tail).hexdigest()}

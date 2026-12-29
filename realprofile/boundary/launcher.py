@@ -63,6 +63,7 @@ RELEASE_HOST = os.path.abspath(
 ROLE_STATE_SUBDIR = {
     "anchor-keeper": "anchor",
     "floor-keeper": "floor",
+    "writer": "store",
     "probe": "signer",
     "echo": "verifier",
 }
@@ -472,7 +473,7 @@ class Launcher:
                 _libc.prctl(PR_SET_DUMPABLE, 0, 0, 0, 0)
 
             stage = "seccomp"
-            seccomp_profile.load_stage1()
+            seccomp_profile.load_stage1(role)
 
             stage = "exec"
             os.write(STAT_FD, b'{"ok": true}\n')

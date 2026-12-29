@@ -28,6 +28,7 @@ FORBIDDEN_ENV_MARKERS = ("KEY", "SECRET", "SEED", "TOKEN", "PASSWORD", "WALLET")
 ROLE_MODULES = {
     "anchor-keeper": "realprofile.trustroots.anchor_keeper",
     "floor-keeper": "realprofile.trustroots.floor_keeper",
+    "writer": "realprofile.authority.writer",
     "probe": "realprofile.boundary.probe",
     "echo": "realprofile.boundary.echo_role",
 }
@@ -58,7 +59,7 @@ def main() -> int:
 
     from realprofile.boundary import seccomp_profile
 
-    seccomp_profile.load_stage2()
+    seccomp_profile.load_stage2(role)
 
     if role in seccomp_profile.CUSTODY_ROLES:
         import resource

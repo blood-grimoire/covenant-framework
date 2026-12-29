@@ -41,7 +41,8 @@ SYSCALLS = {
     "read": 0, "write": 1, "open": 2, "close": 3, "stat": 4, "fstat": 5,
     "lseek": 8, "mmap": 9, "mprotect": 10, "munmap": 11, "brk": 12,
     "rt_sigaction": 13, "rt_sigprocmask": 14, "rt_sigreturn": 15,
-    "ioctl": 16, "pread64": 17, "access": 21, "pipe": 22, "select": 23,
+    "ioctl": 16, "pread64": 17, "pwrite64": 18, "access": 21, "pipe": 22,
+    "select": 23,
     "sched_yield": 24, "dup": 32, "dup2": 33, "pause": 34, "nanosleep": 35,
     "getpid": 39, "alarm": 37, "getuid": 102, "getgid": 104, "getegid": 108,
     "gettid": 186, "sysinfo": 99, "uname": 63, "umask": 95,
@@ -95,6 +96,14 @@ STAGE1_ALLOW = sorted(set(_BASE) | {"execve"})
 # pivot_root are absent from BOTH stages: denied by absence.
 STAGE2_ALLOW = sorted(set(_BASE))
 
+# Per-role additions, applied at BOTH stages: seccomp filters stack
+# and the most restrictive action wins, so a syscall allowed only at
+# stage 2 would still be denied by the stage-1 filter. The authority
+# writer's store engine (SQLite's unix VFS) writes at offsets through
+# pwrite64; no other role needs it, so it is granted to the writer
+# role only.
+ROLE_EXTRA = {"writer": ["pwrite64"]}
+
 # Roles whose processes hold key material clear the dumpable flag and
 # disable core dumps (addendum section 4.5 custody controls).
 CUSTODY_ROLES = {"anchor-keeper", "floor-keeper"}
@@ -119,19 +128,28 @@ def _load(allow_names: list[str]) -> None:
         _libseccomp.seccomp_release(ctypes.c_void_p(ctx))
 
 
-def load_stage1() -> None:
+def load_stage1(role: str | None = None) -> None:
     """Install the pre-exec filter. Called by the launcher's forked child."""
-    _load(STAGE1_ALLOW)
+    allow = sorted(set(STAGE1_ALLOW) | set(ROLE_EXTRA.get(role or "", [])))
+    _load(allow)
 
 
-def load_stage2() -> None:
+def load_stage2(role: str | None = None) -> None:
     """Install the post-start filter. Called by the component shim first."""
-    _load(STAGE2_ALLOW)
+    allow = sorted(set(STAGE2_ALLOW) | set(ROLE_EXTRA.get(role or "", [])))
+    _load(allow)
 
 
 def profile_digest() -> str:
     """Digest of the effective profile definition, for the manifest."""
     import hashlib
 
-    payload = ("S1:" + ",".join(STAGE1_ALLOW) + "|S2:" + ",".join(STAGE2_ALLOW))
+    extras = "|".join(
+        f"{role}:{','.join(sorted(names))}"
+        for role, names in sorted(ROLE_EXTRA.items())
+    )
+    payload = (
+        "S1:" + ",".join(STAGE1_ALLOW) + "|S2:" + ",".join(STAGE2_ALLOW)
+        + "|X:" + extras
+    )
     return hashlib.sha256(payload.encode()).hexdigest()

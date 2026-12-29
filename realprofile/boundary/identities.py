@@ -66,6 +66,7 @@ IDENTITIES = {
 ROLE_IDENTITY = {
     "anchor-keeper": "anchor",
     "floor-keeper": "operator",
+    "writer": "writer",
     "probe": "signer",
     "echo": "verifier",  # harness test role only; not a candidate component
 }

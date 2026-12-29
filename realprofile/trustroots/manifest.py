@@ -144,8 +144,13 @@ def generate(run_id: str, anchor_pub_hex: str) -> dict:
             "covrev1_entry_digest": COVREV1_ENTRY_DIGEST,
         },
         "persistence_configuration": {
-            "status": "Design reference only — the authority writer is "
-                      "milestone 2B and is not instantiated in 2A.",
+            "status": "Instantiated in milestone 2B under the "
+                      "confined offline profile: the authority "
+                      "writer (realprofile.authority.writer) holds "
+                      "this store under the pinned configuration, "
+                      "exercised on inert action tokens only. In "
+                      "milestone 2A this entry was a design "
+                      "reference only.",
             "engine": "SQLite 3.45.1 (addendum DR-02 selection)",
             "durability": {
                 "journal_mode": "WAL",

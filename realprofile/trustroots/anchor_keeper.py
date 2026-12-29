@@ -38,6 +38,21 @@ from realprofile.trustroots.channel import Channel
 FLOOR_TIMEOUT = 10.0
 
 
+def grant_digest(generation: int, writer_instance: str,
+                 manifest_digest: str) -> str:
+    """The chain digest of a generation-grant head record
+    (addendum section 2.4): the keeper records, in its own log, the
+    writer's instance identity under a generation number one greater
+    than any granted before, and accepts advancement only from the
+    current generation's writer instance."""
+    body = {
+        "generation": generation,
+        "writer_instance": writer_instance,
+        "manifest_digest": manifest_digest,
+    }
+    return hashlib.sha256(b"COVGEN1" + records.canonical(body)).hexdigest()
+
+
 class Keeper:
     def __init__(self, ctx):
         self.ctx = ctx
@@ -53,14 +68,59 @@ class Keeper:
             self.floor_out = Channel(wr.fileno())
             self.floor_in = Channel(rd.fileno())
             self.floor = self.floor_out
+        # Generation grants (milestone 2B, addendum section 2.4).
+        # Enforcement is active only when the keeper is configured
+        # with the candidate manifest digest; the 2A bootstrap path
+        # configures none and is unchanged.
+        self.manifest_digest = ctx.config.get("manifest_digest") or None
+        self.grants_path = os.path.join(self.state, "grants.jsonl")
+        self.grant: dict | None = None
         self.refusal: str | None = None
         self.suspended: str | None = None
         self.records: list[dict] = []
         self.tail = b""
         self.covered = 0  # highest anchor_seq the floor covers
         self._validate_log()
+        if self.refusal is None and self.manifest_digest:
+            self._load_grants()
         if self.refusal is None:
             self._reconcile_floor()
+
+    def _load_grants(self) -> None:
+        """Recover the current generation grant from the sidecar,
+        verified against the log: every sidecar entry must name a
+        log record whose anchor_digest is the grant digest of its
+        (generation, instance, manifest). The log is the authority;
+        the sidecar is a cache, and a disagreement is a refusal."""
+        if not os.path.exists(self.grants_path):
+            return
+        try:
+            with open(self.grants_path) as fh:
+                lines = [json.loads(x) for x in fh if x.strip()]
+        except Exception as exc:
+            self.refusal = f"grants sidecar unparseable: {exc}"
+            return
+        for i, entry in enumerate(lines):
+            if entry.get("generation") != i + 1:
+                self.refusal = "grants sidecar generation sequence broken"
+                return
+            if entry.get("manifest_digest") != self.manifest_digest:
+                self.refusal = "grants sidecar manifest mismatch"
+                return
+            want = grant_digest(entry["generation"],
+                                entry["writer_instance"],
+                                entry["manifest_digest"])
+            seq = entry.get("anchor_seq")
+            if not isinstance(seq, int) or seq < 1 or seq > len(self.records):
+                self.refusal = "grant entry names no log record"
+                return
+            rec = self.records[seq - 1]
+            if rec["chain_digest"] != want or rec["event_seq"] != 0:
+                self.refusal = (
+                    "grant entry does not verify against the log record"
+                )
+                return
+            self.grant = entry
 
     # -- startup ------------------------------------------------------
     def _validate_log(self) -> None:
@@ -159,6 +219,11 @@ class Keeper:
             "complete_records": len(self.records),
             "covered": self.covered,
             "head": self._head(),
+            "grant": self.grant,
+            "log_bytes": (
+                os.path.getsize(self.log_path)
+                if os.path.exists(self.log_path) else 0
+            ),
             "torn_tail": (
                 {"length": len(self.tail),
                  "sha256": hashlib.sha256(self.tail).hexdigest()}
@@ -230,38 +295,135 @@ class Keeper:
         self._kill("after_floor")
         return {"ok": True, "record": rec, "floor": resp}
 
+    # -- generation grants ------------------------------------------------
+    def _grant(self, msg: dict) -> dict:
+        if not self.manifest_digest:
+            return {"ok": False,
+                    "error": "generation grants are not configured on "
+                             "this keeper"}
+        if self.suspended:
+            return {"ok": False, "error": f"suspended: {self.suspended}"}
+        generation = msg.get("generation")
+        instance = msg.get("writer_instance")
+        manifest = msg.get("manifest_digest")
+        if manifest != self.manifest_digest:
+            return {"ok": False, "error": "manifest digest mismatch"}
+        if not isinstance(generation, int) or not isinstance(instance, str):
+            return {"ok": False, "error": "generation/writer_instance required"}
+        current = self.grant["generation"] if self.grant else 0
+        if self.grant and generation == current:
+            if instance != self.grant["writer_instance"]:
+                return {
+                    "ok": False,
+                    "error": "generation already granted to a different "
+                             "writer instance",
+                }
+            out = dict(self.grant)
+            out["ok"] = True
+            out["already_granted"] = True
+            return out
+        if generation != current + 1:
+            return {
+                "ok": False,
+                "error": f"generation {generation} is not the next "
+                         f"grantable generation {current + 1}",
+            }
+        digest = grant_digest(generation, instance, manifest)
+        resp = self._append({"event_seq": 0, "chain_digest": digest})
+        if not resp.get("ok"):
+            return resp
+        entry = {
+            "generation": generation,
+            "writer_instance": instance,
+            "manifest_digest": manifest,
+            "anchor_seq": resp["record"]["anchor_seq"],
+            "chain_digest": digest,
+        }
+        fd = os.open(self.grants_path,
+                     os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(fd, (json.dumps(entry, sort_keys=True) + "\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        framing.fsync_dir(self.state)
+        self.grant = entry
+        out = dict(entry)
+        out["ok"] = True
+        return out
+
+    def _append_authorized(self, msg: dict) -> dict:
+        """Append with generation fencing (addendum section 2.4):
+        when grants are configured, advancement is accepted only
+        from the current generation's writer instance. A stale or
+        replaced writer cannot anchor, and what cannot anchor
+        cannot authorize."""
+        if self.manifest_digest:
+            if self.grant is None:
+                return {"ok": False,
+                        "error": "no generation grant stands"}
+            if (msg.get("generation") != self.grant["generation"]
+                    or msg.get("writer_instance")
+                    != self.grant["writer_instance"]):
+                return {
+                    "ok": False,
+                    "error": "stale generation: advancement is accepted "
+                             "only from the current generation's "
+                             "writer instance",
+                }
+        return self._append(msg)
+
     # -- main loop --------------------------------------------------------
+    def _handle(self, msg: dict) -> dict | None:
+        op = msg.get("op")
+        if op == "shutdown":
+            out = self._status()
+            out["op"] = "bye"
+            return out
+        if self.refusal is not None and op not in ("status",):
+            return {"ok": False, "error": f"keeper refused: {self.refusal}"}
+        if op == "status" or op == "identity":
+            return self._status()
+        if op == "head":
+            return {"ok": True, "head": self._head(), "covered": self.covered}
+        if op == "records":
+            lo = int(msg.get("from_seq", 1))
+            hi = int(msg.get("to_seq", self.covered))
+            hi = min(hi, self.covered)
+            chosen = [r for r in self.records[lo - 1:hi]] if lo <= hi else []
+            return {"ok": True, "records": chosen}
+        if op == "grant":
+            return self._grant(msg)
+        if op == "append":
+            return self._append_authorized(msg)
+        return {"ok": False, "error": f"unknown op {op!r}"}
+
     def serve(self) -> int:
+        import select as _select
+
         req = Channel(self.ctx.req.fileno())
         resp = Channel(self.ctx.resp.fileno())
+        channels = {req.fd: (req, resp)}
+        if "peer" in self.ctx.extra:
+            rd, wr = self.ctx.extra["peer"]
+            peer_in = Channel(rd.fileno())
+            peer_out = Channel(wr.fileno())
+            channels[peer_in.fd] = (peer_in, peer_out)
         while True:
-            msg = req.read_msg()
-            if msg is None:
-                return 0
-            op = msg.get("op")
-            if op == "shutdown":
-                out = self._status()
-                out["op"] = "bye"
-                resp.write_msg(out)
-                return 0
-            if self.refusal is not None and op not in ("status",):
-                resp.write_msg({"ok": False, "error": f"keeper refused: {self.refusal}"})
-                continue
-            if op == "status" or op == "identity":
-                resp.write_msg(self._status())
-            elif op == "head":
-                out = {"ok": True, "head": self._head(), "covered": self.covered}
-                resp.write_msg(out)
-            elif op == "records":
-                lo = int(msg.get("from_seq", 1))
-                hi = int(msg.get("to_seq", self.covered))
-                hi = min(hi, self.covered)
-                chosen = [r for r in self.records[lo - 1:hi]] if lo <= hi else []
-                resp.write_msg({"ok": True, "records": chosen})
-            elif op == "append":
-                resp.write_msg(self._append(msg))
-            else:
-                resp.write_msg({"ok": False, "error": f"unknown op {op!r}"})
+            ready, _, _ = _select.select(list(channels), [], [])
+            for fd in ready:
+                chan_in, chan_out = channels[fd]
+                msg = chan_in.read_msg()
+                if msg is None:
+                    if fd == req.fd:
+                        return 0
+                    channels.pop(fd, None)
+                    continue
+                out = self._handle(msg)
+                if out is not None:
+                    chan_out.write_msg(out)
+                if msg.get("op") == "shutdown":
+                    return 0
 
 
 def run(ctx) -> int:
