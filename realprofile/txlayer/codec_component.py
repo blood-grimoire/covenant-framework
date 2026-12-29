@@ -89,8 +89,33 @@ def run(ctx) -> int:
     comp = CodecComponent()
     req = Channel(ctx.req.fileno())
     resp = Channel(ctx.resp.fileno())
+    # Remediation (Q3-F06): an optional "peer" channel wired from
+    # the authority writer at spawn. The writer derives transaction
+    # facts from exact R1 bytes through this component — the codec
+    # stays isolated (its own identity, no keys, no state, no
+    # authority) and the writer imports no codec code. Both
+    # channels serve the same pure-function operations.
+    channels = {req.fd: (req, resp, True)}
+    if "peer" in ctx.extra:
+        rd, wr = ctx.extra["peer"]
+        pin = Channel(rd.fileno())
+        pout = Channel(wr.fileno())
+        channels[pin.fd] = (pin, pout, False)
+    import select as _select
+
     while True:
-        msg = req.read_msg()
-        if msg is None or msg.get("op") == "shutdown":
-            return 0
-        resp.write_msg(comp.handle(ctx, msg))
+        ready, _, _ = _select.select(list(channels), [], [])
+        for fd in ready:
+            chan_in, chan_out, is_main = channels[fd]
+            msg = chan_in.read_msg()
+            if msg is None:
+                if is_main:
+                    return 0
+                channels.pop(fd, None)
+                continue
+            if msg.get("op") == "shutdown":
+                if is_main:
+                    return 0
+                channels.pop(fd, None)
+                continue
+            chan_out.write_msg(comp.handle(ctx, msg))

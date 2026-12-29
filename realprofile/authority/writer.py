@@ -25,9 +25,23 @@ which also verifies enrollment proofs of possession from this
 milestone. The 2C laboratory form (COVISS1) is unchanged. The
 writer holds no codec: transaction representations reach it as
 bytes whose SHA-512Half it recomputes itself, and the policy
-evaluation runs over the approval body, the recorded policy, its
-own state, and transaction facts bound to those bytes by that
-recomputation.
+evaluation runs over the approval body, the recorded policy, and
+its own state.
+
+Remediation round (Stage 3 Q3-F01..F06, register items
+17/19/23/26): responses carry the closed response-class typing
+of events.RESPONSE_CLASSES and only anchored-authorization
+responses carry a receipt; replays return disposition-only
+historical evidence (items 19/17); recovery.claim requires the
+mandatory launcher-attested process form (items 9/23);
+commitment.record re-establishes current mandate/credential/
+policy eligibility and the cumulative exposure invariant; and
+policy.evaluate derives its transaction facts from the exact R1
+bytes through the isolated codec component over its peer channel
+(the writer still imports no codec and no XRPL package), binding
+the derivation into the evaluation record and re-verifying it at
+commitment. Authorization receipts bind the executable identity
+through the candidate manifest digest (item 26).
 
 The writer is the only process that opens the store (DR2-F03: every
 other consumer reads through the writer's bounded authenticated read
@@ -174,6 +188,8 @@ class Writer:
         self.registry: reqm.ActorRegistry | None = None
         self.anchor_in: Channel | None = None
         self.anchor_out: Channel | None = None
+        self.codec_in: Channel | None = None
+        self.codec_out: Channel | None = None
         self.anchor_records: dict[int, dict] = {}  # event_seq -> record
         self.hold = {"stop": [], "ordinary": []}
         self.drain_results: list[dict] = []
@@ -208,6 +224,15 @@ class Writer:
         rd, wr = self.ctx.extra["anchor"]
         self.anchor_in = Channel(rd.fileno())
         self.anchor_out = Channel(wr.fileno())
+        # The isolated codec component's peer channel (Q3-F06
+        # remediation): wired by the launcher at spawn when the
+        # profile includes it. The writer imports no codec and no
+        # XRPL package; transaction facts reach it only as the codec
+        # component's derivation over the exact R1 bytes.
+        if "codec" in self.ctx.extra:
+            crd, cwr = self.ctx.extra["codec"]
+            self.codec_in = Channel(crd.fileno())
+            self.codec_out = Channel(cwr.fileno())
 
         registry_path = os.path.join(self.state, "actors.json")
         try:
@@ -521,6 +546,49 @@ class Writer:
     def _op(self, p: dict):
         return self.store.operation(p.get("operation", ""))
 
+    @staticmethod
+    def _cumulative_exposure(acct: dict) -> int:
+        """The COV-I04 cumulative exposure of a mandate lineage
+        (Q3-F05 remediation): outstanding reservations +
+        committed-but-unresolved + settled/consumed principal (the
+        settled total carries consumed principal and fees as
+        recorded at settlement) — with permitted releases of unused
+        allowance already excluded, because a release moves the
+        amount out of reserved_total at the moment it is granted.
+        The invariant is: this sum never exceeds the mandate cap,
+        at any point of the lifecycle."""
+        return (acct["reserved_total"] + acct["committed_total"]
+                + acct["settled_total"])
+
+    def _linked_evaluation(self, op: dict):
+        """The granted policy.evaluate event linked to an operation,
+        if any: the evaluation whose approval body's nonce derives
+        this operation's identity under the operation's lineage.
+        Returns (event, envelope, disposition_response) or None.
+        Used by the commitment decision (Q3-F04/F06 remediation) to
+        re-establish current eligibility and the codec binding from
+        the writer's own authenticated records — never from caller
+        assertions."""
+        st = self.store
+        for ev in st.all_events():
+            if ev["class"] != "policy.evaluate" \
+                    or ev["decision"] != evt.DECISION_GRANT:
+                continue
+            try:
+                ep = json.loads(ev["payload"].decode())
+                envelope = env_mod.parse_body(ep.get("body", ""))
+            except Exception:
+                continue
+            cand = hashlib.sha256(
+                b"COVOP1" + op["lineage"].encode()
+                + bytes.fromhex(envelope.fields["nonce"])).hexdigest()
+            if cand != op["operation_id"]:
+                continue
+            disp = st.disposition(ev["replay_actor"],
+                                  ev["replay_identity"])
+            return ev, envelope, disp
+        return None
+
     def _evaluate_class(self, cls: str, p: dict, req: dict,
                         actor_name: str, actor: dict,
                         reconcile: bool = False) -> tuple[int, str]:
@@ -599,7 +667,10 @@ class Writer:
             if not isinstance(p.get("amount"), int) or p["amount"] <= 0:
                 return R, "AMOUNT_INVALID"
             acct = st.accounting(op["lineage"])
-            if acct["reserved_total"] + p["amount"] > m["cap"]:
+            # Q3-F05: the reservation check accounts for the FULL
+            # cumulative exposure (reserved + committed + settled),
+            # not reserved_total alone.
+            if self._cumulative_exposure(acct) + p["amount"] > m["cap"]:
                 return R, "CAP_EXCEEDED"
             return G, ""
         if cls == "accounting.release":
@@ -626,6 +697,73 @@ class Writer:
             if p.get("amount") != op["reserved"]:
                 return R, "AMOUNT_INVALID"
             m = st.mandate(op["lineage"])
+            # Q3-F04 remediation: the commitment decision
+            # re-establishes CURRENT mandate eligibility against
+            # current state — it does not rely on eligibility at
+            # reservation time, and a correctly calculated
+            # commitment digest is not a substitute for this
+            # eligibility decision (the digest check follows, it
+            # does not replace these checks).
+            if m is None:
+                return R, "OBJECT_NOT_FOUND"
+            if m["state"] == "stopped":
+                return R, "MANDATE_STOPPED"
+            if m["state"] != "active":
+                return R, "MANDATE_NOT_ACTIVE"
+            # Q3-F05: the commitment is the last authoritative
+            # accounting decision; the cumulative exposure invariant
+            # is re-enforced here over the full lifecycle totals.
+            acct = st.accounting(op["lineage"])
+            if self._cumulative_exposure(acct) > m["cap"]:
+                return R, "CAP_EXCEEDED"
+            # Q3-F04 (continued): where a granted policy evaluation
+            # is linked to this operation, every applicable
+            # authority check is re-performed against CURRENT
+            # state: the policy of record must still be the
+            # evaluated policy (not superseded), the credential
+            # that completed issuance for the evaluated envelope
+            # must still be of record (not revoked/superseded),
+            # and the approval must not have expired at the
+            # writer's current authoritative tip.
+            linked = self._linked_evaluation(op)
+            if linked is not None:
+                _ev, envelope, disp = linked
+                record = st.policy(op["lineage"])
+                if record is None \
+                        or record["policy_digest"] \
+                        != envelope.fields["policy_digest"]:
+                    return R, "POLICY_SUPERSEDED"
+                head_seq, _ = st.head()
+                for iev in st.all_events():
+                    if iev["class"] != "issuance.complete" \
+                            or iev["decision"] != evt.DECISION_GRANT:
+                        continue
+                    ip = json.loads(iev["payload"].decode())
+                    if ip.get("envelope_digest") != envelope.digest:
+                        continue
+                    cred = st.credential(ip.get("credential_ref", ""))
+                    if not credm.credential_of_record_at(
+                            cred, head_seq + 1):
+                        return R, "CREDENTIAL_NOT_CURRENT"
+                if self.harness_tip is not None \
+                        and envelope.expiry_int <= self.harness_tip:
+                    return R, "APPROVAL_EXPIRED"
+                # Q3-F06 (commitment leg): the codec binding
+                # recorded at evaluation time is retained in the
+                # evaluation's disposition and re-verified here
+                # against a fresh codec derivation over the
+                # evaluation's exact R1 — a substituted field
+                # acquires no authority at commitment (item 17).
+                if disp is not None and disp.get("codec_binding"):
+                    ep = json.loads(_ev["payload"].decode())
+                    fresh = self._codec_represent(ep.get("r1") or "")
+                    if fresh is None \
+                            or fresh[1] != disp["codec_binding"]:
+                        return R, "TX_MISMATCH"
+                    self._eval_notes = {
+                        "codec_binding": disp["codec_binding"],
+                        "commitment_revalidated": True,
+                    }
             want = expected_commitment_digest(
                 op["operation_id"], p["amount"], m["state_digest"])
             if p.get("commitment_digest") != want:
@@ -972,11 +1110,25 @@ class Writer:
             return R, "TX_MISMATCH"
         if not credm.HEX64_RE.match(p.get("display_digest") or ""):
             return R, "PAYLOAD_INVALID"
-        facts = p.get("tx_facts") or {}
+        # Q3-F06 remediation: the facts the writer evaluates are
+        # DERIVED from the exact R1 bytes by the isolated codec
+        # component — never taken from the caller. One authenticated
+        # relationship is established between (1) the exact R1
+        # bytes, (2) the codec-derived facts, (3) this evaluation,
+        # (4) the authenticated approval and (5) the final
+        # commitment, through the codec binding computed here and
+        # recorded in the evaluation's disposition. A caller may
+        # still present tx_facts, but only as a cross-check: any
+        # disagreement with the codec-derived facts refuses.
+        derived = self._codec_represent(p.get("r1") or "")
+        if derived is None:
+            return R, "CODEC_UNAVAILABLE"
+        facts, codec_binding = derived
+        supplied = p.get("tx_facts") or {}
         for key in ("destination", "amount", "fee", "account",
                     "last_ledger_sequence", "signing_pub_key"):
-            if key not in facts:
-                return R, "PAYLOAD_INVALID"
+            if key in supplied and supplied[key] != facts.get(key):
+                return R, "TX_MISMATCH"
         observation = p.get("observation") or {}
         m = st.mandate(lineage)
         if m is None:
@@ -994,6 +1146,12 @@ class Writer:
             "policy_digest": record["policy_digest"],
             "display_digest": p.get("display_digest"),
             "outcomes": result.outcomes,
+            # The Q3-F06 codec binding: carried into the evaluation
+            # record (this disposition), relied on by the approval
+            # flow, and re-verified at commitment time.
+            "codec_binding": codec_binding,
+            "r1_sha256": hashlib.sha256(r1).hexdigest(),
+            "r2": r2,
         }
         if not result.permitted:
             return R, result.refusal_reason
@@ -1189,34 +1347,52 @@ class Writer:
             b"COVEXCL1" + evt.canonical(body)).digest()
         if not ed25519.verify(operator["public_key"], digest, sig):
             return R, "FENCING_NOT_ESTABLISHED"
-        if "process" in body:
-            # Milestone 2E: the launcher-attested process form of
-            # claimant exclusion (the final design review: the
-            # launcher identifies the exact process instance — PID
-            # alone is insufficient and reusable). When the
-            # attestation carries process facts, they must be
-            # complete and well-formed: the process identity
-            # (pid + start ticks + boot id + launcher instance
-            # nonce), a recorded outcome, and the pipes closed.
-            # Anything less is not fencing. Attestations without
-            # process facts keep the milestone 2B form (the
-            # harness-actor stand-in), which the 2B battery pins.
-            proc = body["process"]
-            outcome = proc.get("outcome") if isinstance(proc, dict) \
-                else None
-            if not isinstance(proc, dict) \
-                    or not isinstance(proc.get("pid"), int) \
-                    or proc["pid"] <= 0 \
-                    or not isinstance(proc.get("start_ticks"), int) \
-                    or proc["start_ticks"] <= 0 \
-                    or not isinstance(proc.get("boot_id"), str) \
-                    or not proc["boot_id"] \
-                    or not isinstance(proc.get("instance"), str) \
-                    or not proc["instance"] \
-                    or proc.get("pipes_closed") is not True \
-                    or not isinstance(outcome, dict) \
-                    or outcome.get("kind") not in ("exit", "signal"):
-                return R, "FENCING_NOT_ESTABLISHED"
+        # Q3-F03 remediation (register items 9/23): the
+        # launcher-attested process form of claimant exclusion is
+        # MANDATORY in the real-profile authority path. The earlier
+        # harness-actor form (an operator-signed statement without
+        # process facts) is removed from this path entirely — it
+        # survives only in the historical test harness under tests/.
+        # The attestation must be bound to the exact previous
+        # claimant instance (checked above) and must establish, in
+        # the operator-signed body itself:
+        #   - the previous process exited or terminated (a recorded
+        #     outcome of kind exit/signal for the exact process
+        #     instance: pid + start ticks + boot id + launcher
+        #     instance nonce — PID alone is insufficient and
+        #     reusable, so a reused PID with different start ticks
+        #     is a different instance and cannot match);
+        #   - the launcher reaped the process (reaped is True);
+        #   - its channels cannot remain active (pipes_closed and
+        #     channels_inactive are True);
+        #   - protected output remains in the required containment
+        #     state (output_contained is True);
+        #   - no previous delivery attempt permits another attempt
+        #     (enforced above: ATTEMPT_EXISTS fences recovery
+        #     absolutely, before this evaluation proceeds).
+        # Resume and takeover take this same path: neither can fall
+        # back to a weaker exclusion form (item 23).
+        if "process" not in body:
+            return R, "FENCING_NOT_ESTABLISHED"
+        proc = body["process"]
+        outcome = proc.get("outcome") if isinstance(proc, dict) \
+            else None
+        if not isinstance(proc, dict) \
+                or not isinstance(proc.get("pid"), int) \
+                or proc["pid"] <= 0 \
+                or not isinstance(proc.get("start_ticks"), int) \
+                or proc["start_ticks"] <= 0 \
+                or not isinstance(proc.get("boot_id"), str) \
+                or not proc["boot_id"] \
+                or not isinstance(proc.get("instance"), str) \
+                or not proc["instance"] \
+                or proc.get("pipes_closed") is not True \
+                or proc.get("reaped") is not True \
+                or proc.get("channels_inactive") is not True \
+                or proc.get("output_contained") is not True \
+                or not isinstance(outcome, dict) \
+                or outcome.get("kind") not in ("exit", "signal"):
+            return R, "FENCING_NOT_ESTABLISHED"
         successor = self.registry.by_digest(
             bytes.fromhex(p.get("successor_actor", "")))
         if successor is None or successor[1]["kind"] != "claimant":
@@ -1224,6 +1400,36 @@ class Writer:
         if p.get("successor_instance") == op["claim_instance"]:
             return R, "FENCING_NOT_ESTABLISHED"
         return G, ""
+
+    # -- codec derivation (Q3-F06) ---------------------------------------
+    def _codec_represent(self, r1_hex: str):
+        """Ask the isolated codec component to derive the facts of
+        the exact R1 bytes. Returns (facts, codec_binding) or None
+        when the component is unavailable or refuses. The binding
+        is SHA-256 over the canonical {r1_sha256, r2, facts} triple:
+        it binds the codec's output to the exact R1 identity and to
+        the derived facts the writer evaluates, and it is carried
+        into the evaluation record (the stored disposition), the
+        approval flow, and the commitment revalidation."""
+        if self.codec_out is None or self.codec_in is None:
+            return None
+        try:
+            self.codec_out.write_msg({"op": "represent", "r1": r1_hex})
+            resp = self.codec_in.read_msg()
+        except Exception:
+            return None
+        if not resp or resp.get("refused") or "facts" not in resp:
+            return None
+        try:
+            r1 = bytes.fromhex(r1_hex)
+        except ValueError:
+            return None
+        binding = hashlib.sha256(evt.canonical({
+            "r1_sha256": hashlib.sha256(r1).hexdigest(),
+            "r2": resp["r2"],
+            "facts": resp["facts"],
+        })).hexdigest()
+        return resp["facts"], binding
 
     # -- transaction / anchoring -----------------------------------------
     def _kill_point(self, point: str, cls: str) -> None:
@@ -1237,6 +1443,17 @@ class Writer:
         p = json.loads(req["payload"].decode())
         receipt = {
             "manifest_digest": self.manifest_digest_hex,
+            # Item 26 remediation: the authorization-time executable
+            # identity. The manifest digest is the digest of the
+            # canonical candidate manifest, whose component digests
+            # bind every executable component of the candidate; a
+            # receipt therefore binds the exact executables being
+            # authorized at authorization time, not merely an
+            # operator's pre-launch verification.
+            "executable_identity": {
+                "manifest_digest": self.manifest_digest_hex,
+                "writer_generation": self.generation,
+            },
             "operation_id": req["object_digest"].hex(),
             "commitment_digest": op["commitment_digest"] if op else None,
             "transition": req["class"],
@@ -1349,6 +1566,15 @@ class Writer:
 
         response = {
             "ok": True, "recorded": True, "anchored": False,
+            # Q3-F01 remediation: before anchoring, a grant is only
+            # an evaluation outcome (response class (a)) — it is not
+            # durable permission and carries no receipt. The class
+            # is upgraded to anchored-authorization only after the
+            # anchor acknowledgment, and only for receipt classes.
+            "response_class": (
+                "evaluation-granted-not-durable"
+                if decision == evt.DECISION_GRANT
+                else "evaluation-refused-not-durable"),
             "decision": "granted" if decision == evt.DECISION_GRANT
                         else "refused",
             "reason": reason, "event_seq": seq,
@@ -1376,6 +1602,10 @@ class Writer:
             # reconciliation (DR2-F05).
             self.mode = "suspended"
             response.update({
+                # Response class (b): durable, not anchored. No
+                # receipt is attached and no action consumer may
+                # treat this form as permission (Q3-F01).
+                "response_class": "durable-not-anchored",
                 "outcome": "committed-unanchored",
                 "anchor_error": resp.get("error"),
             })
@@ -1393,6 +1623,13 @@ class Writer:
         if decision == evt.DECISION_GRANT and cls in evt.RECEIPT_CLASSES:
             response["receipt"] = self._receipt(
                 req, actor_name, seq, chain_hex, record)
+            # Response class (d): the ONLY class that may authorize
+            # production/release — anchored, granted, receipt-bearing.
+            response["response_class"] = "anchored-authorization"
+        elif decision == evt.DECISION_GRANT:
+            response["response_class"] = "anchored-historical-disposition"
+        else:
+            response["response_class"] = "anchored-historical-disposition"
         self._update_disposition(
             actor_name, req["request_identity"].hex(), response)
         return response
@@ -1492,6 +1729,7 @@ class Writer:
         seq = head_seq + 1
         response = {
             "ok": True, "recorded": True, "anchored": False,
+            "response_class": "anchored-historical-disposition",
             "decision": "recorded", "reason": "",
             "event_seq": seq, "reconciled": outcomes,
         }
@@ -1508,6 +1746,7 @@ class Writer:
         resp = self._anchor_event(seq, chain_hex)
         if not resp.get("ok"):
             response.update({"outcome": "committed-unanchored",
+                             "response_class": "durable-not-anchored",
                              "anchor_error": resp.get("error")})
             self._update_disposition(
                 actor_name, req["request_identity"].hex(), response)
@@ -1531,6 +1770,25 @@ class Writer:
         st = self.store
         if ev["decision"] != evt.DECISION_GRANT:
             return "anchored-as-recorded"
+        # Item 17 remediation: reconciliation retains ALL original
+        # authenticated bindings from the event record itself — the
+        # actor, generation, request digest, operation identity,
+        # replay identity and the chain-bound payload are taken from
+        # the stored event, never reconstructed from caller-supplied
+        # or derived fields. The event's chain digest is recomputed
+        # from its stored fields first: any substituted field fails
+        # here and acquires no authority through reconciliation.
+        try:
+            framed = evt.frame_event(
+                ev["seq"], ev["class"], bytes.fromhex(ev["actor"]),
+                ev["generation"], bytes.fromhex(ev["request_digest"]),
+                bytes.fromhex(ev["operation_id"]), ev["payload"],
+                ev["decision"], ev["reason"],
+                bytes.fromhex(ev["prev_chain"]))
+        except Exception:
+            return "refused-on-reconciliation"
+        if evt.chain_digest(framed).hex() != ev["chain_digest"]:
+            return "refused-on-reconciliation"
         found = self.registry.by_digest(bytes.fromhex(ev["actor"]))
         if found is None:
             return "refused-on-reconciliation"
@@ -1549,6 +1807,23 @@ class Writer:
             "expected_predecessor": reqm.ZERO32, "expiry_seq": 0,
             "digest": bytes.fromhex(ev["request_digest"]),
         }
+        # Item 17: for instance-bound classes the instance is an
+        # original authenticated binding (it stands inside the
+        # chain-bound payload); where the anchored prefix's derived
+        # state records the standing instance, the residue's
+        # instance must agree with it exactly — a substituted
+        # instance acquires no authority through reconciliation.
+        if ev["class"] in ("gate.claim", "production.claim"):
+            op_row = st.operation(ev["operation_id"])
+            recorded_instance = (
+                op_row["claim_instance"] if op_row else None)
+            if ev["class"] == "production.claim" and op_row:
+                recorded_instance = op_row["prod_claim_instance"] \
+                    or recorded_instance
+            payload_instance = pseudo["instance"]
+            if recorded_instance is not None \
+                    and payload_instance not in ("", recorded_instance):
+                return "refused-on-reconciliation"
         decision, _reason = self._evaluate(pseudo, name, actor,
                                            reconcile=True)
         if decision != evt.DECISION_GRANT:
@@ -1587,13 +1862,32 @@ class Writer:
                 return {"ok": False,
                         "error": "conflicting reuse of a recorded "
                                  "replay key refuses"}
+            # Q3-F02 remediation (register items 17/19): a replay
+            # returns the recorded disposition ONLY — response class
+            # (c), anchored historical disposition. Historical
+            # evidence is separated from action permissions at the
+            # protocol/type level: no receipt is returned, returned
+            # again, or reconstructed from the anchored event, and
+            # no evaluation notes or other material an acting
+            # component could interpret as fresh permission is
+            # included — including to the original winner. A
+            # consumed request therefore can never yield a second
+            # actionable permission through replay.
+            disposition = {
+                "ok": True,
+                "recorded": True,
+                "replayed": True,
+                "disposition_only": True,
+                "response_class": (
+                    "anchored-historical-disposition"
+                    if ev["anchored"] else "durable-not-anchored"),
+                "anchored": bool(ev["anchored"]),
+                "decision": recorded.get("decision"),
+                "reason": recorded.get("reason", ""),
+                "event_seq": ev["seq"],
+                "chain_digest": ev["chain_digest"],
+            }
             if ev["anchored"]:
-                # Enrich the recorded disposition with whatever the
-                # original response path did not live to publish:
-                # the anchor commitment, and the receipt — rebuilt
-                # from the replayed request itself, which is the
-                # original signed envelope, so every bound field is
-                # the requester's own.
                 record = self.anchor_records.get(ev["seq"])
                 if record is None:
                     resp = self._keeper({
@@ -1605,22 +1899,11 @@ class Writer:
                         record = resp["records"][0]
                         self.anchor_records[ev["seq"]] = record
                 if record is not None:
-                    recorded = dict(recorded)
-                    recorded.update({
-                        "anchored": True,
-                        "anchor": {
-                            "anchor_seq": record["anchor_seq"],
-                            "anchor_digest": record["anchor_digest"],
-                        },
-                    })
-                    if ev["decision"] == evt.DECISION_GRANT and \
-                            ev["class"] in evt.RECEIPT_CLASSES and \
-                            "receipt" not in recorded:
-                        recorded["receipt"] = self._receipt(
-                            req, actor_name, ev["seq"],
-                            ev["chain_digest"], record)
-            recorded["replayed"] = True
-            return recorded
+                    disposition["anchor"] = {
+                        "anchor_seq": record["anchor_seq"],
+                        "anchor_digest": record["anchor_digest"],
+                    }
+            return disposition
         if self.mode == "suspended" and req["class"] != "writer.recovery":
             self._log_intake("suspended-not-recorded", {
                 "actor": actor_name, "class": req["class"],

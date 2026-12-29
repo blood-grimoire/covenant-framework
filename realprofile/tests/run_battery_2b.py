@@ -360,8 +360,12 @@ def w4_cap(launcher) -> None:
         check("W4 commitments for op1 + op2 granted",
               granted(stack.commit_operation(ops["op1"]))
               and granted(stack.commit_operation(ops["op2"])), "")
-        # op3 reserves only now: the two commitments released the
-        # reservation totals back under the cap.
+        # Remediation (Q3-F05): the two commitments did NOT release
+        # exposure back under the cap. Cumulative exposure is
+        # reserved + committed + settled = 1000 = the cap, so any
+        # further reservation refuses CAP_EXCEEDED. (The pre-
+        # remediation form of this check expected a grant here; it
+        # encoded exactly the incomplete equation Astra cited.)
         stack.request("boundary", "nonce.register",
                       {"lineage": "L1", "nonce": "03" * 16},
                       object_name="L1")
@@ -369,8 +373,30 @@ def w4_cap(launcher) -> None:
         resp = stack.op_request("boundary", "accounting.reserve",
                                 {"operation": ops["op3"], "amount": 100},
                                 ops["op3"])
-        check("W4 op3 reservation granted after the commitments",
-              granted(resp), f"resp={resp}")
+        check("W4 op3 reservation after the commitments refuses "
+              "CAP_EXCEEDED on the cumulative equation (Q3-F05)",
+              refused(resp, "CAP_EXCEEDED"), f"resp={resp}")
+    finally:
+        stack.shutdown()
+    # The outstanding-ceiling coverage, on a within-cap lifecycle:
+    # three commitments of 300 under a 1000 cap (cumulative 900).
+    stack = new_stack(launcher, limits={"outstanding": 2})
+    try:
+        stack.request("operator", "mandate.grant",
+                      {"lineage": "L1", "cap": 1000}, object_name="L1")
+        ops = {}
+        for tag, nonce in (("op1", "11" * 16), ("op2", "12" * 16),
+                           ("op3", "13" * 16)):
+            stack.request("boundary", "nonce.register",
+                          {"lineage": "L1", "nonce": nonce},
+                          object_name="L1")
+            ops[tag] = stack.operation_id("L1", nonce)
+            resp = stack.op_request(
+                "boundary", "accounting.reserve",
+                {"operation": ops[tag], "amount": 300}, ops[tag])
+            assert granted(resp), f"reserve {tag}: {resp}"
+        assert granted(stack.commit_operation(ops["op1"]))
+        assert granted(stack.commit_operation(ops["op2"]))
         resp = stack.commit_operation(ops["op3"])
         check("W4 T06 third commitment refuses OUTSTANDING_LIMIT at "
               "the configured ceiling of 2",
@@ -613,11 +639,13 @@ def w7_kills(launcher) -> None:
         head_before = stack.status()["head_seq"]
         replay = stack.writer.request(env)
         check("W7 T02 replay of the killed commitment returns the "
-              "recorded disposition with its receipt; no duplicate "
+              "recorded disposition ONLY (remediation Q3-F02: no "
+              "receipt is returned or reconstructed); no duplicate "
               "event, no duplicate authority",
               replay.get("replayed") is True
               and replay.get("anchored") is True
-              and "receipt" in replay
+              and replay.get("disposition_only") is True
+              and "receipt" not in replay
               and stack.status()["head_seq"] == head_before,
               f"replay={replay}")
     finally:
@@ -653,12 +681,13 @@ def w7_kills(launcher) -> None:
         replay = stack.writer.request(env)
         row = stack.read("operation", op)["record"]
         check("W7 T03 restart is serving (the anchoring was durable); "
-              "replay returns the disposition + receipt, no duplicate "
-              "event",
+              "replay returns the disposition ONLY (remediation "
+              "Q3-F02: no receipt), no duplicate event",
               status is not None and status["mode"] == "serving"
               and replay.get("replayed") is True
               and replay.get("anchored") is True
-              and "receipt" in replay
+              and replay.get("disposition_only") is True
+              and "receipt" not in replay
               and stack.status()["head_seq"] == head_before
               and row["production_state"] == "authorized",
               f"replay={replay} row={row['production_state']}")
@@ -961,6 +990,11 @@ def w11_reads(launcher) -> None:
 # ---------------------------------------------------------------- W12
 def _attestation(stack: Stack, op: str, claim_actor: str,
                  claim_instance: str, signer: str = "operator") -> dict:
+    # Remediation (Q3-F03): the real-profile authority path accepts
+    # ONLY the launcher-attested process form. This historical
+    # harness helper now builds that mandatory form; the earlier
+    # process-fact-free form survives only as the remediation
+    # battery's negative case.
     body = {
         "operation": op,
         "claimant_actor": claim_actor,
@@ -968,6 +1002,17 @@ def _attestation(stack: Stack, op: str, claim_actor: str,
         "attested_by": signer,
         "statement": "the claimant instance is excluded by the "
                      "launcher-attested process record for this run",
+        "process": {
+            "pid": 4242,
+            "start_ticks": 12345,
+            "boot_id": "lab-boot-1",
+            "instance": "claimant-process-1",
+            "pipes_closed": True,
+            "reaped": True,
+            "channels_inactive": True,
+            "output_contained": True,
+            "outcome": {"kind": "exit", "code": 0},
+        },
     }
     digest = hashlib.sha256(b"COVEXCL1" + evt.canonical(body)).digest()
     att = dict(body)

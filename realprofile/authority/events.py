@@ -165,6 +165,35 @@ STOP_CLASSES = {
     "credential.emergency_revoke", "issuance.close",
 }
 
+# Remediation (Stage 3 Q3-F01/F02): additional refusal reasons.
+REASONS |= {
+    "CREDENTIAL_NOT_CURRENT",  # commitment-time credential currency fails
+    "CODEC_UNAVAILABLE",       # the isolated codec component did not answer
+    "EXECUTABLE_IDENTITY_MISMATCH",  # authorization-time executable identity
+}
+
+# Response classes (Stage 3 Q3-F01 remediation). A writer response is
+# exactly one of these, at the protocol/type level:
+#   (a) evaluation-granted-not-durable — an evaluation outcome before
+#       the event transaction commits; never published to a caller
+#       as a final response and never actionable;
+#   (b) durable-not-anchored — the event is committed but the anchor
+#       step failed; the writer is suspended; NOT permission;
+#   (c) anchored-historical-disposition — the recorded disposition of
+#       an already-decided request (all replays, and anchored
+#       refusals / non-receipt grants); evidence only, NOT a fresh
+#       permission;
+#   (d) anchored-authorization — an anchored grant of a receipt class
+#       carrying a valid, unconsumed authorization receipt bound to
+#       its anchor. ONLY this class may authorize production/release.
+RESPONSE_CLASSES = {
+    "evaluation-granted-not-durable",
+    "evaluation-refused-not-durable",
+    "durable-not-anchored",
+    "anchored-historical-disposition",
+    "anchored-authorization",
+}
+
 # Classes whose grant publishes an authorization receipt (addendum
 # section 3.3).
 RECEIPT_CLASSES = {

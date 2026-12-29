@@ -326,6 +326,13 @@ def fencing_attestation(stack: Stack, operation: str,
             "boot_id": record["boot_id"],
             "instance": record["instance"],
             "pipes_closed": pipes_closed,
+            # Remediation (Q3-F03): the mandatory launcher-evidence
+            # facts — the launcher reaped the process, its channels
+            # cannot remain active, and protected output is in the
+            # required containment state.
+            "reaped": True,
+            "channels_inactive": True,
+            "output_contained": True,
             "outcome": record["outcome"],
         },
     }

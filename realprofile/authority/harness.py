@@ -152,6 +152,15 @@ class Stack:
         anchor_pipes = {"floor": (f2k_r, k2f_w),
                         "peer": (w2k_r, k2w_w)}
         writer_pipes = {"anchor": (k2w_r, w2k_w)}
+        # Remediation (Q3-F06): the codec component is spawned at
+        # bring-up with a peer channel wired to the writer, so the
+        # writer derives transaction facts from exact R1 bytes
+        # through the isolated codec. The codec's main channel
+        # remains the harness's (codec_op).
+        w2c_r, w2c_w = os.pipe()
+        c2w_r, c2w_w = os.pipe()
+        writer_pipes["codec"] = (c2w_r, w2c_w)
+        codec_peer = (w2c_r, c2w_w)
         if self.with_signer:
             # The signer's channels, created before any component
             # spawns (channels are bound at spawn). The signer-side
@@ -203,6 +212,11 @@ class Stack:
                 "custody",
                 extra_pipes={"peer": self._custody_peer},
                 state_root_override=self.custody_state)
+        if self.codec is None:
+            self.codec = self.launcher.spawn(
+                "codec",
+                extra_pipes={"peer": codec_peer},
+                state_root_override=self.codec_state)
         # NOTE: the launcher closes the parent's copies of every
         # extra-pipe fd inside spawn(); the harness must NOT close
         # the raw numbers again — later spawns reuse freed numbers
@@ -239,6 +253,9 @@ class Stack:
         restart is a stack restart; all state is on disk). Returns
         the new writer's startup status."""
         self.writer_cfg = writer_cfg
+        # The codec's writer peer channel is bound at spawn; a
+        # stack respawn rewires it, so the codec restarts too.
+        self.stop_codec()
         if self.with_signer:
             # The signer's channels are bound at spawn across the
             # whole stack; a writer restart is a stack restart,

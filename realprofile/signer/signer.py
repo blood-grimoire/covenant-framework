@@ -262,6 +262,64 @@ class Signer:
         if not resp:
             raise SignerRefusal("EVIDENCE_UNAVAILABLE")
         if resp.get("decision") == "granted":
+            # Q3-F01 remediation: decision == "granted" alone is
+            # NEVER sufficient. The signer independently validates
+            # the authorization receipt and its bindings before any
+            # gate is treated as passed:
+            #   - the response class is exactly
+            #     anchored-authorization (class (d)); evaluation
+            #     outcomes, durable-not-anchored responses and
+            #     historical dispositions all refuse here;
+            #   - anchored is True and the response anchor agrees
+            #     with the receipt's anchor seq/digest (anchor
+            #     coverage of this exact event);
+            #   - the receipt binds this operation, this transition
+            #     class, this claimant actor+instance, the chain
+            #     digest of the authorizing event, and the
+            #     commitment digest the gate payload asserted (when
+            #     the payload carries one);
+            #   - the receipt's executable identity is this
+            #     signer's manifest (item 26: authorization-time
+            #     executable identity, bound through the candidate
+            #     manifest digest whose component digests bind the
+            #     exact executables);
+            #   - the receipt is unconsumed at presentation: a
+            #     replayed/disposition-only response carries no
+            #     receipt at all (Q3-F02), and a receipt whose
+            #     event_seq is not the writer head's latest grant
+            #     for this transition is not re-validated here —
+            #     the signer's own replay of the anchored order
+            #     (op_facts) is what establishes consumption state
+            #     before any protected output is produced.
+            receipt = resp.get("receipt")
+            anchor = resp.get("anchor") or {}
+            ok = (
+                resp.get("response_class") == "anchored-authorization"
+                and resp.get("anchored") is True
+                and isinstance(receipt, dict)
+                and receipt.get("operation_id") == operation_id
+                and receipt.get("transition") == cls
+                and receipt.get("event_seq") == resp.get("event_seq")
+                and receipt.get("chain_digest")
+                == resp.get("chain_digest")
+                and receipt.get("anchor_seq") == anchor.get("anchor_seq")
+                and receipt.get("anchor_digest")
+                == anchor.get("anchor_digest")
+                and receipt.get("manifest_digest")
+                == self.manifest_digest
+                and (receipt.get("executable_identity") or {}).get(
+                    "manifest_digest") == self.manifest_digest
+                and (receipt.get("claimant") or {}).get("actor")
+                == self.actor["name"]
+                and (receipt.get("claimant") or {}).get("instance")
+                == self.actor["instance"]
+                and receipt.get("commitment_digest") is not None
+                and ("commitment" not in payload
+                     or receipt.get("commitment_digest")
+                     == payload["commitment"])
+            )
+            if not ok:
+                raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
             return resp
         reason = resp.get("reason") or resp.get("intake_refusal") \
             or "STATE_CONFLICT"
@@ -521,10 +579,19 @@ class Signer:
         retention = self._retention(operation)
         if retention is not None \
                 and retention.get("phase") == "delivered":
+            # Q3-F02 remediation: a duplicate request after delivery
+            # is a retrieval of HISTORICAL EVIDENCE, not another
+            # delivery of protected output. The retained R4 and
+            # transaction signature are NOT re-delivered as output;
+            # the response is a distinct, non-actionable evidence
+            # class naming the recorded disposition and the output
+            # identity (R5) only.
             return {"ok": True, "duplicate": True,
+                    "response_class": "historical-evidence",
+                    "actionable": False,
                     "operation": operation,
-                    "r4": retention["r4"], "r5": retention["r5"],
-                    "txn_signature": retention["txn_signature"],
+                    "r5": retention["r5"],
+                    "output_identity": retention["r5"],
                     "receipt": retention["receipt"]}
         # G1 — the claim (COV-SGN-14).
         if facts["claim"] is None:
@@ -648,6 +715,12 @@ class Signer:
         if body.get("operation") != operation:
             raise SignerRefusal("FENCING_NOT_ESTABLISHED")
         proc = body.get("process") or {}
+        # Q3-F03/item 23: the mandatory launcher-evidence facts —
+        # resume and takeover alike; no weaker form is accepted.
+        if proc.get("reaped") is not True \
+                or proc.get("channels_inactive") is not True \
+                or proc.get("output_contained") is not True:
+            raise SignerRefusal("FENCING_NOT_ESTABLISHED")
         if proc.get("pid") != record.get("pid") \
                 or proc.get("start_ticks") != record.get("start_ticks") \
                 or proc.get("boot_id") != record.get("boot_id") \
