@@ -1,0 +1,100 @@
+"""Laboratory identity map for the Covenant Stage 2 real-profile candidate.
+
+Milestone 2A artifact. Defines the dedicated OS identities of the accepted
+design (addendum DR-04 sections 4.5-4.6, as corrected) and the laboratory
+state layout. This module is data plus small helpers; it creates nothing.
+Provisioning lives in provision_lab.py (an operator-side tool).
+
+Design rule carried here: no identity shares another identity's writable
+surface. Each state directory is owned by exactly one identity, mode 0700.
+The floor log lives under the OPERATOR identity (closure package section
+1.1), outside every governed component's writable surface and outside the
+keeper's ordinary history store.
+"""
+
+from __future__ import annotations
+
+import os
+
+LAB_ROOT = "/var/lib/covenant-lab"
+
+# role name -> (unix user, purpose)
+IDENTITIES = {
+    "operator": (
+        "covenant-operator",
+        "Laboratory operator identity. Holds the bootstrap record, the "
+        "manifest surface, the floor log (via the floor keeper), and the "
+        "launcher's attestation/refusal records.",
+    ),
+    "launcher": (
+        "covenant-launcher",
+        "Identity reserved for the launcher artifact. In this laboratory "
+        "the launcher process itself runs from the operator's root shell "
+        "because process creation with setuid to the role identities "
+        "requires privilege; the identity exists in the map and no "
+        "component runs under it in 2A. Recorded as a limitation in the "
+        "2A record.",
+    ),
+    "writer": (
+        "covenant-writer",
+        "Authority writer identity (milestone 2B). State directory exists; "
+        "no 2A component runs under it.",
+    ),
+    "anchor": (
+        "covenant-anchor",
+        "Anchor keeper identity. Holds the anchor head log and the anchor "
+        "key (mode 0600) and nothing else.",
+    ),
+    "custody": (
+        "covenant-custody",
+        "Custody identity for signer key material (milestone 2E). State "
+        "directory exists; no 2A component runs under it.",
+    ),
+    "signer": (
+        "covenant-signer",
+        "Offline signer identity (milestone 2E). In 2A the adversarial "
+        "probe runs under this identity as an ordinary governed component.",
+    ),
+    "verifier": (
+        "covenant-verifier",
+        "Independent verifier identity. State directory exists; no 2A "
+        "component runs under it.",
+    ),
+}
+
+# The floor keeper runs under the operator identity (closure package 1.1).
+ROLE_IDENTITY = {
+    "anchor-keeper": "anchor",
+    "floor-keeper": "operator",
+    "probe": "signer",
+    "echo": "verifier",  # harness test role only; not a candidate component
+}
+
+STATE_SUBDIRS = {
+    "operator": ["bootstrap", "manifests", "floor", "launcher"],
+    "launcher": [],
+    "writer": ["store"],
+    "anchor": ["anchor"],
+    "custody": ["custody"],
+    "signer": ["signer"],
+    "verifier": ["verifier"],
+}
+
+
+def state_dir(role_identity: str) -> str:
+    """Absolute host path of an identity's state root."""
+    user = IDENTITIES[role_identity][0]
+    return os.path.join(LAB_ROOT, user)
+
+
+def uid_of(role_identity: str) -> int:
+    import pwd
+
+    return pwd.getpwnam(IDENTITIES[role_identity][0]).pw_uid
+
+
+def gid_of(role_identity: str) -> int:
+    import grp
+
+    user = IDENTITIES[role_identity][0]
+    return grp.getgrnam(user).gr_gid
