@@ -106,7 +106,7 @@ ROLE_EXTRA = {"writer": ["pwrite64"]}
 
 # Roles whose processes hold key material clear the dumpable flag and
 # disable core dumps (addendum section 4.5 custody controls).
-CUSTODY_ROLES = {"anchor-keeper", "floor-keeper", "custody"}
+CUSTODY_ROLES = {"anchor-keeper", "floor-keeper", "custody", "signer"}
 
 
 def _load(allow_names: list[str]) -> None:

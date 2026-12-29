@@ -67,6 +67,7 @@ ROLE_STATE_SUBDIR = {
     "custody": "custody",
     "codec": "codec",
     "approval-tool": "approval",
+    "signer": "signer",
     "probe": "signer",
     "echo": "verifier",
 }
@@ -159,6 +160,19 @@ class Component:
         _append_jsonl(self.launcher.attestation_log, record)
         self._attested = record
         return record
+
+    def close_channels(self) -> None:
+        """Close this handle's channel ends (milestone 2E). After
+        a component's exit is attested, closing the launcher side
+        of its pipes makes 'the claimant's pipes are closed' a
+        fact the caller can assert in a fencing attestation —
+        the pipes are part of the claimant's exclusion evidence:
+        a live process holding them could still act."""
+        for fh in (self._req_w, self._resp_r):
+            try:
+                fh.close()
+            except Exception:
+                pass
 
     def terminate(self) -> dict:
         try:

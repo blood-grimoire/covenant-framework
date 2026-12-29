@@ -12,6 +12,15 @@ Milestone 2C adds the enrollment actor kind and the laboratory
 custody component (spawn_custody / custody_op) on its own scratch
 surface under the custody identity.
 
+Milestone 2E adds the signer wiring: a stack built with
+`with_signer=True` creates the signer's three channels at
+bring-up (the writer's peer channel, the anchor keeper's
+peer_signer channel, custody's peer channel — channels are bound
+at spawn, so they cannot be added later), spawns custody
+eagerly, and offers spawn_signer / signer_op / stop_signer /
+kill_signer. The signer-side pipe ends are held by the harness
+until the signer is spawned.
+
 The actors are Ed25519 keypairs generated per stack; their seeds
 never leave this process. The registry file the writer loads is
 written into the writer's scratch state directory by this harness,
@@ -81,11 +90,13 @@ class Stack:
 
     def __init__(self, launcher: Launcher, root: str, *,
                  limits: dict | None = None,
-                 writer_cfg: dict | None = None):
+                 writer_cfg: dict | None = None,
+                 with_signer: bool = False):
         self.launcher = launcher
         self.root = root
         self.limits = limits or {}
         self.writer_cfg = writer_cfg or {}
+        self.with_signer = with_signer
         self.actors = make_actors()
         self.run_id = "2b-harness-" + os.urandom(4).hex()
         self.anchor_state = _scratch_dir(root, "anchor", "anchor")
@@ -94,12 +105,15 @@ class Stack:
         self.custody_state = _scratch_dir(root, "custody", "custody")
         self.codec_state = _scratch_dir(root, "codec", "codec")
         self.tool_state = _scratch_dir(root, "approval", "approver")
+        self.signer_state = _scratch_dir(root, "signer", "signer")
         self.floor = None
         self.anchor = None
         self.writer = None
         self.custody = None
         self.codec = None
         self.tool = None
+        self.signer = None
+        self._signer_pipes: dict | None = None
         self.generation = 0
         self.manifest_digest = ""
         self.anchor_pub = ""
@@ -135,6 +149,29 @@ class Stack:
         f2k_r, f2k_w = os.pipe()
         w2k_r, w2k_w = os.pipe()
         k2w_r, k2w_w = os.pipe()
+        anchor_pipes = {"floor": (f2k_r, k2f_w),
+                        "peer": (w2k_r, k2w_w)}
+        writer_pipes = {"anchor": (k2w_r, w2k_w)}
+        if self.with_signer:
+            # The signer's channels, created before any component
+            # spawns (channels are bound at spawn). The signer-side
+            # ends are held in self._signer_pipes until the signer
+            # itself is spawned; the component-side ends are passed
+            # now and the launcher closes the parent's copies.
+            s2w_r, s2w_w = os.pipe()
+            w2s_r, w2s_w = os.pipe()
+            s2k_r, s2k_w = os.pipe()
+            k2s_r, k2s_w = os.pipe()
+            s2c_r, s2c_w = os.pipe()
+            c2s_r, c2s_w = os.pipe()
+            writer_pipes["peer"] = (s2w_r, w2s_w)
+            anchor_pipes["peer_signer"] = (s2k_r, k2s_w)
+            self._signer_pipes = {
+                "writer": (w2s_r, s2w_w),
+                "anchor": (k2s_r, s2k_w),
+                "custody": (c2s_r, s2c_w),
+            }
+            self._custody_peer = (s2c_r, c2s_w)
         self.floor = self.launcher.spawn(
             "floor-keeper",
             extra_env={"COV_CFG_ANCHOR_PUB": self.anchor_pub},
@@ -144,8 +181,7 @@ class Stack:
         self.anchor = self.launcher.spawn(
             "anchor-keeper",
             extra_env={"COV_CFG_MANIFEST_DIGEST": self.manifest_digest},
-            extra_pipes={"floor": (f2k_r, k2f_w),
-                         "peer": (w2k_r, k2w_w)},
+            extra_pipes=anchor_pipes,
             state_root_override=self.anchor_state,
         )
         env = {
@@ -159,9 +195,14 @@ class Stack:
         self.writer = self.launcher.spawn(
             "writer",
             extra_env=env,
-            extra_pipes={"anchor": (k2w_r, w2k_w)},
+            extra_pipes=writer_pipes,
             state_root_override=self.store_state,
         )
+        if self.with_signer and self.custody is None:
+            self.custody = self.launcher.spawn(
+                "custody",
+                extra_pipes={"peer": self._custody_peer},
+                state_root_override=self.custody_state)
         # NOTE: the launcher closes the parent's copies of every
         # extra-pipe fd inside spawn(); the harness must NOT close
         # the raw numbers again — later spawns reuse freed numbers
@@ -198,6 +239,12 @@ class Stack:
         restart is a stack restart; all state is on disk). Returns
         the new writer's startup status."""
         self.writer_cfg = writer_cfg
+        if self.with_signer:
+            # The signer's channels are bound at spawn across the
+            # whole stack; a writer restart is a stack restart,
+            # custody included.
+            self.stop_signer()
+            self.stop_custody()
         for comp in (self.writer, self.anchor, self.floor):
             if comp is not None:
                 _shutdown(comp)
@@ -205,6 +252,7 @@ class Stack:
         return self.startup_status()
 
     def shutdown(self) -> None:
+        self.stop_signer()
         for comp in (self.writer, self.anchor, self.floor):
             if comp is not None:
                 _shutdown(comp)
@@ -267,6 +315,83 @@ class Stack:
         if self.tool is None:
             self.spawn_tool()
         return self.tool.request(msg)
+
+    # -- signer (milestone 2E) ---------------------------------------------
+    def spawn_signer(self, actor_name: str = "claimant-a", *,
+                     config_block: str, mandate_block: str,
+                     custody_label: str,
+                     kill_after: str | None = None,
+                     prior_instance: str | None = None,
+                     config_digest: str | None = None) -> dict:
+        """Spawn the offline signer as the given claimant actor.
+        The actor record is written onto the signer's own scratch
+        state surface (mode 0600, signer-owned), standing in for
+        the operator act that establishes a run's registry."""
+        if self.signer is not None:
+            return self.signer.request({"op": "status"})
+        if self._signer_pipes is None:
+            raise RuntimeError("stack was built without signer wiring")
+        actor = self.actors[actor_name]
+        actor_path = os.path.join(self.signer_state, "actor.json")
+        with open(actor_path, "w") as fh:
+            json.dump({"name": actor_name,
+                       "seed": actor["seed"].hex(),
+                       "instance": actor["instance"]}, fh)
+        os.chown(actor_path, identities.uid_of("signer"),
+                 identities.gid_of("signer"))
+        os.chmod(actor_path, 0o600)
+        env = {
+            "COV_CFG_MANIFEST_DIGEST": self.manifest_digest,
+            "COV_CFG_RUN_ID": self.run_id,
+            "COV_CFG_ANCHOR_PUB": self.anchor_pub,
+            "COV_CFG_CONFIG_BLOCK": config_block,
+            "COV_CFG_MANDATE_BLOCK": mandate_block,
+            "COV_CFG_CUSTODY_LABEL": custody_label,
+            "COV_CFG_OPERATOR_PUB": self.actors["operator"]["pub"].hex(),
+            "COV_CFG_LAUNCHER_BOOT_ID": self.launcher.boot_id,
+        }
+        if kill_after:
+            env["COV_CFG_KILL_AFTER"] = kill_after
+        if prior_instance:
+            env["COV_CFG_PRIOR_INSTANCE"] = prior_instance
+        if config_digest:
+            env["COV_CFG_CONFIG_DIGEST"] = config_digest
+        self.signer = self.launcher.spawn(
+            "signer",
+            extra_env=env,
+            extra_pipes=self._signer_pipes,
+            state_root_override=self.signer_state)
+        self._signer_pipes = None
+        return self.signer.request({"op": "status"})
+
+    def signer_op(self, msg: dict) -> dict | None:
+        if self.signer is None:
+            raise RuntimeError("no signer is spawned")
+        return self.signer.request(msg)
+
+    def stop_signer(self) -> None:
+        if self.signer is not None:
+            _shutdown(self.signer)
+            self.signer = None
+
+    def kill_signer(self) -> dict:
+        """SIGKILL the signer process group, attest its exit from
+        the launcher's own record, and close its channels. The
+        returned record is the launcher attestation a fencing
+        attestation is built from."""
+        import signal as _signal
+
+        comp = self.signer
+        if comp is None:
+            raise RuntimeError("no signer is spawned")
+        try:
+            os.killpg(comp.pid, _signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        record = comp.attest_exit()
+        comp.close_channels()
+        self.signer = None
+        return record
 
     # -- requests ---------------------------------------------------------
     def build(self, actor_name: str, cls: str, payload_obj, *,

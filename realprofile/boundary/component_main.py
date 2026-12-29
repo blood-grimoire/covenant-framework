@@ -36,6 +36,7 @@ ROLE_MODULES = {
     "custody": "realprofile.custody.custody",
     "codec": "realprofile.txlayer.codec_component",
     "approval-tool": "realprofile.approval.tool_component",
+    "signer": "realprofile.signer.signer",
     "probe": "realprofile.boundary.probe",
     "echo": "realprofile.boundary.echo_role",
 }

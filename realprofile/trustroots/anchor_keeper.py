@@ -404,11 +404,18 @@ class Keeper:
         req = Channel(self.ctx.req.fileno())
         resp = Channel(self.ctx.resp.fileno())
         channels = {req.fd: (req, resp)}
-        if "peer" in self.ctx.extra:
-            rd, wr = self.ctx.extra["peer"]
-            peer_in = Channel(rd.fileno())
-            peer_out = Channel(wr.fileno())
-            channels[peer_in.fd] = (peer_in, peer_out)
+        # Peer channels: "peer" is the writer's channel (milestone
+        # 2B); milestone 2E adds "peer_*" channels — the signer
+        # component's own evidence channel, so it reads heads and
+        # record proofs from the keeper directly rather than
+        # trusting the writer's account of them. All peers are
+        # served the same verbs.
+        for name, pair in sorted(self.ctx.extra.items()):
+            if name == "peer" or name.startswith("peer_"):
+                rd, wr = pair
+                peer_in = Channel(rd.fileno())
+                peer_out = Channel(wr.fileno())
+                channels[peer_in.fd] = (peer_in, peer_out)
         while True:
             ready, _, _ = _select.select(list(channels), [], [])
             for fd in ready:

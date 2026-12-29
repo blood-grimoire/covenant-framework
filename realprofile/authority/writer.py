@@ -90,12 +90,15 @@ RELEASE_RECORD_DIGEST = (
 # milestones' classes stay open (the 2B battery runs against this
 # same writer).
 MILESTONE_ORDER = {"2A": 0, "2B": 1, "2C": 2, "2D": 3, "2E": 4, "2F": 5}
-WRITER_MILESTONE = "2D"
+WRITER_MILESTONE = "2E"
 
-# The inert configuration identity (the COVCFG1 analogue for this
-# milestone): gate.production binds it, and a substitution refuses
-# CONFIG_MISMATCH — the inert form of test T11; the full COVCFG1
-# form is milestone 2E's.
+# The inert configuration identity (the COVCFG1 analogue for the
+# earlier milestones): gate.production binds it, and a substitution
+# refuses CONFIG_MISMATCH — the inert form of test T11. Milestone
+# 2E adds the full COVCFG1 form: gate.production also accepts the
+# signing_authority_digest of the operation lineage's policy of
+# record (see _evaluate_class), which is the configuration
+# identity the offline signer binds.
 INERT_CONFIG = {
     "profile": "inert-action-tokens",
     "milestone": "2B",
@@ -256,7 +259,7 @@ class Writer:
                 "covrev1_entry_digest": COVREV1_ENTRY_DIGEST,
                 "stage2_release_record_digest": RELEASE_RECORD_DIGEST,
                 "schema_digest": schema_digest(),
-                "writer_profile": "authority-writer-2D",
+                "writer_profile": "authority-writer-2E",
             }
             try:
                 self.store = Store.create(db_path, genesis_payload)
@@ -682,7 +685,24 @@ class Writer:
             if p.get("commitment") != op["commitment_digest"]:
                 return R, "COMMITMENT_MISMATCH"
             if p.get("config") != INERT_CONFIG_DIGEST:
-                return R, "CONFIG_MISMATCH"
+                # Milestone 2E, the full COVCFG1 form of D2-T11:
+                # the configuration identity may instead be the
+                # signing_authority_digest of this lineage's
+                # policy of record — the configuration the
+                # offline signer is built from. Any other value
+                # refuses CONFIG_MISMATCH.
+                record = st.policy(op["lineage"])
+                accepted = False
+                if record is not None:
+                    try:
+                        pol = policy_mod.parse_policy(record["body"])
+                        accepted = (
+                            p.get("config")
+                            == pol.signing_authority_digest)
+                    except Refusal:
+                        accepted = False
+                if not accepted:
+                    return R, "CONFIG_MISMATCH"
             return G, ""
         if cls == "production.claim":
             op = self._op(p)
@@ -1169,6 +1189,34 @@ class Writer:
             b"COVEXCL1" + evt.canonical(body)).digest()
         if not ed25519.verify(operator["public_key"], digest, sig):
             return R, "FENCING_NOT_ESTABLISHED"
+        if "process" in body:
+            # Milestone 2E: the launcher-attested process form of
+            # claimant exclusion (the final design review: the
+            # launcher identifies the exact process instance — PID
+            # alone is insufficient and reusable). When the
+            # attestation carries process facts, they must be
+            # complete and well-formed: the process identity
+            # (pid + start ticks + boot id + launcher instance
+            # nonce), a recorded outcome, and the pipes closed.
+            # Anything less is not fencing. Attestations without
+            # process facts keep the milestone 2B form (the
+            # harness-actor stand-in), which the 2B battery pins.
+            proc = body["process"]
+            outcome = proc.get("outcome") if isinstance(proc, dict) \
+                else None
+            if not isinstance(proc, dict) \
+                    or not isinstance(proc.get("pid"), int) \
+                    or proc["pid"] <= 0 \
+                    or not isinstance(proc.get("start_ticks"), int) \
+                    or proc["start_ticks"] <= 0 \
+                    or not isinstance(proc.get("boot_id"), str) \
+                    or not proc["boot_id"] \
+                    or not isinstance(proc.get("instance"), str) \
+                    or not proc["instance"] \
+                    or proc.get("pipes_closed") is not True \
+                    or not isinstance(outcome, dict) \
+                    or outcome.get("kind") not in ("exit", "signal"):
+                return R, "FENCING_NOT_ESTABLISHED"
         successor = self.registry.by_digest(
             bytes.fromhex(p.get("successor_actor", "")))
         if successor is None or successor[1]["kind"] != "claimant":
@@ -1735,35 +1783,57 @@ class Writer:
 
     # -- main loop -----------------------------------------------------------
     def serve(self) -> int:
+        import select as _select
+
         req = Channel(self.ctx.req.fileno())
         resp = Channel(self.ctx.resp.fileno())
+        # (channel_in, channel_out, is_main): the launcher channel
+        # is the harness's; milestone 2E adds an optional "peer"
+        # channel wired from the signer component, over which the
+        # signer submits its own authenticated COVREQ1 requests
+        # and reads (as its own claimant actor) — it is a claimant
+        # channel, not a second authority path: every request on
+        # it passes the same authentication and evaluation.
+        channels = {req.fd: (req, resp, True)}
+        if "peer" in self.ctx.extra:
+            rd, wr = self.ctx.extra["peer"]
+            pin = Channel(rd.fileno())
+            pout = Channel(wr.fileno())
+            channels[pin.fd] = (pin, pout, False)
         while True:
-            msg = req.read_msg()
-            if msg is None:
-                return 0
-            op = msg.get("op")
-            if op == "shutdown":
-                out = self._status()
-                out["op"] = "bye"
-                resp.write_msg(out)
-                return 0
-            if op == "status":
-                resp.write_msg(self._status())
-            elif op == "request":
-                out = self._handle_request(msg)
-                resp.write_msg(out)
-                if out.get("fatal"):
-                    return 72
-            elif op == "read":
-                resp.write_msg(self._handle_read(msg))
-            elif op == "release_hold":
-                resp.write_msg(self._release_hold())
-            elif op == "drain_results":
-                out = {"ok": True, "results": self.drain_results}
-                self.drain_results = []
-                resp.write_msg(out)
-            else:
-                resp.write_msg({"ok": False, "error": f"unknown op {op!r}"})
+            ready, _, _ = _select.select(list(channels), [], [])
+            for fd in ready:
+                chan_in, chan_out, is_main = channels[fd]
+                msg = chan_in.read_msg()
+                if msg is None:
+                    if is_main:
+                        return 0
+                    channels.pop(fd, None)
+                    continue
+                op = msg.get("op")
+                if op == "shutdown":
+                    out = self._status()
+                    out["op"] = "bye"
+                    chan_out.write_msg(out)
+                    return 0
+                if op == "status":
+                    chan_out.write_msg(self._status())
+                elif op == "request":
+                    out = self._handle_request(msg)
+                    chan_out.write_msg(out)
+                    if out.get("fatal"):
+                        return 72
+                elif op == "read":
+                    chan_out.write_msg(self._handle_read(msg))
+                elif op == "release_hold":
+                    chan_out.write_msg(self._release_hold())
+                elif op == "drain_results":
+                    out = {"ok": True, "results": self.drain_results}
+                    self.drain_results = []
+                    chan_out.write_msg(out)
+                else:
+                    chan_out.write_msg(
+                        {"ok": False, "error": f"unknown op {op!r}"})
 
 
 def run(ctx) -> int:

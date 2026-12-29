@@ -87,6 +87,7 @@ ROLE_IDENTITY = {
     "custody": "custody",
     "codec": "codec",
     "approval-tool": "approver",
+    "signer": "signer",
     "probe": "signer",
     "echo": "verifier",  # harness test role only; not a candidate component
 }
