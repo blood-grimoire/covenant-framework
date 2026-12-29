@@ -34,6 +34,8 @@ ROLE_MODULES = {
     "floor-keeper": "realprofile.trustroots.floor_keeper",
     "writer": "realprofile.authority.writer",
     "custody": "realprofile.custody.custody",
+    "codec": "realprofile.txlayer.codec_component",
+    "approval-tool": "realprofile.approval.tool_component",
     "probe": "realprofile.boundary.probe",
     "echo": "realprofile.boundary.echo_role",
 }

@@ -215,6 +215,17 @@ class Custody:
                 msg.get("envelope_digest", ""),
                 msg.get("issuance_ledger"))
             return self._sign(msg, payload)
+        if op == "sign_covsig":
+            # Milestone 2D: the full COV-ENV-10 signing payload
+            # (COVSIG1-SIGN), constructed here from the adopted
+            # construction so the bytes custody signs are the
+            # bytes the strict layer later reconstructs.
+            from realprofile.core import envelope as env_mod
+            payload = env_mod.build_payload(
+                msg.get("credential_ref", ""),
+                msg.get("envelope_digest", ""),
+                msg.get("issuance_ledger"))
+            return self._sign(msg, payload)
         if op in ("import", "import_key"):
             return {"ok": False,
                     "error": "IMPORT_REFUSED: custody generates "

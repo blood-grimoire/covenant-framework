@@ -155,6 +155,15 @@ CREATE TABLE issuance_intents(
   state_digest TEXT NOT NULL,
   PRIMARY KEY(credential_ref, envelope_digest)
 );
+CREATE TABLE policies(
+  lineage TEXT PRIMARY KEY,
+  policy_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  policy_digest TEXT NOT NULL,
+  body TEXT NOT NULL,
+  state_digest TEXT NOT NULL,
+  updated_seq INTEGER NOT NULL
+);
 """
 
 # Milestone 2C: the credentials table enforces COV-ENV-15 rule 1 at
@@ -167,7 +176,7 @@ CREATE TABLE issuance_intents(
 DERIVED_TABLES = [
     "mandates", "nonces", "operations", "accounting",
     "authority_flags", "retired_instances", "overlays",
-    "credentials", "issuance_intents",
+    "credentials", "issuance_intents", "policies",
 ]
 
 
@@ -206,6 +215,17 @@ class StoreRefusal(RuntimeError):
 def mandate_state_digest(lineage: str, state: str, cap: int, version: int) -> str:
     return hashlib.sha256(events.canonical({
         "lineage": lineage, "state": state, "cap": cap, "version": version,
+    })).hexdigest()
+
+
+def policy_state_digest(lineage: str, policy_id: str, version: int,
+                        policy_digest: str) -> str:
+    """Milestone 2D: the derived-state digest of a policy
+    registration (the value a superseding registration binds as
+    its expected predecessor)."""
+    return hashlib.sha256(events.canonical({
+        "lineage": lineage, "policy_id": policy_id,
+        "version": version, "policy_digest": policy_digest,
     })).hexdigest()
 
 
@@ -479,6 +499,14 @@ class Store:
             "SELECT * FROM issuance_intents"
             " WHERE credential_ref=? AND envelope_digest=?",
             (credential_ref, envelope_digest),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def policy(self, lineage: str) -> dict | None:
+        """The policy of record for a mandate lineage (milestone
+        2D): the current COVPOL1 registration, if any."""
+        row = self.conn.execute(
+            "SELECT * FROM policies WHERE lineage=?", (lineage,)
         ).fetchone()
         return dict(row) if row else None
 
@@ -765,7 +793,7 @@ class Store:
                     " 'open', NULL, 0, NULL, NULL, ?, NULL, ?)",
                     (p["credential_ref"], p["envelope_digest"],
                      p["issuance_ledger"], p["payload_hash"],
-                     p["signature"], seq, sd),
+                     p.get("signature") or "", seq, sd),
                 )
         elif cls == "issuance.complete":
             row = self.intent(p["credential_ref"], p["envelope_digest"])
@@ -774,13 +802,29 @@ class Store:
                     row["credential_ref"], row["envelope_digest"],
                     "registered", None, row["issuance_ledger"],
                     row["payload_hash"])
+                # Milestone 2D form: the intent was preserved
+                # without a signature (COV-ENV-17: intent precedes
+                # signature); the completing signature is recorded
+                # on the intent here. The 2C form preserved its
+                # signature already and is unchanged.
+                signature = row["signature"] or p.get("signature") or ""
                 c.execute(
                     "UPDATE issuance_intents SET state='registered',"
-                    " registered_seq=?, state_digest=?"
+                    " registered_seq=?, state_digest=?, signature=?"
                     " WHERE credential_ref=? AND envelope_digest=?",
-                    (seq, sd, row["credential_ref"],
+                    (seq, sd, signature, row["credential_ref"],
                      row["envelope_digest"]),
                 )
+        elif cls == "policy.register":
+            sd = policy_state_digest(
+                p["lineage"], p["policy_id"], p["version"],
+                p["policy_digest"])
+            c.execute(
+                "INSERT OR REPLACE INTO policies VALUES(?, ?, ?, ?,"
+                " ?, ?, ?)",
+                (p["lineage"], p["policy_id"], p["version"],
+                 p["policy_digest"], p["body"], sd, seq),
+            )
         elif cls == "issuance.close":
             row = self.intent(p["credential_ref"], p["envelope_digest"])
             if row is not None and row["state"] == "open":

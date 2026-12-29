@@ -65,6 +65,8 @@ ROLE_STATE_SUBDIR = {
     "floor-keeper": "floor",
     "writer": "store",
     "custody": "custody",
+    "codec": "codec",
+    "approval-tool": "approval",
     "probe": "signer",
     "echo": "verifier",
 }

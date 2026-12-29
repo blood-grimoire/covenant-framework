@@ -302,3 +302,81 @@ def assess_completion(intent: dict, cred: dict | None,
             presented_payload, presented_signature):
         return "attempt", "SIGNATURE_INVALID"
     return "register", ""
+
+
+# ------------------------------------------------------------------
+# Milestone 2D: the full-envelope issuance form (COV-ENV-10)
+#
+# The 2D form differs from the 2C laboratory form above in three
+# ways, each from the adopted text: (1) the intent is preserved
+# BEFORE any signature exists (COV-ENV-17: intent precedes
+# signature) — the preserved payload binds the COVSIG1-SIGN payload
+# by hash and carries the approval display digest, and no
+# signature; (2) the presented payload is the full COV-ENV-10
+# signing payload, and the presented signature is verified under
+# the strict acceptance layer (COV-ENV-16) — the OpenSSL-EVP
+# verification above remains the 2C form's, unchanged; (3) the
+# issuance observation is a ledger index (the tool's recorded
+# observation), not a position in the writer's order — so the T2
+# of-record determination is taken at the intent's preservation
+# position in the writer's order, the writer-side correlate of
+# the issuance observation: the credential the intent names was
+# of record when the intent was preserved, or the intent is void.
+# ------------------------------------------------------------------
+def intent_integrity_full(intent: dict, preserve_payload: dict) -> bool:
+    """T1's check for the 2D form: the derived intent record
+    against the record as preserved. The display digest is not a
+    derived-state field; it is bound by the preserved event's
+    payload, and the completion's display check compares against
+    that payload directly."""
+    return (
+        intent["credential_ref"] == preserve_payload.get("credential_ref")
+        and intent["envelope_digest"]
+        == preserve_payload.get("envelope_digest")
+        and intent["issuance_ledger"]
+        == preserve_payload.get("issuance_ledger")
+        and intent["payload_hash"] == preserve_payload.get("payload_hash")
+    )
+
+
+def assess_completion_full(intent: dict, cred: dict | None,
+                           preserve_payload: dict | None,
+                           presented_payload: bytes,
+                           presented_signature: bytes,
+                           presented_display_digest) \
+        -> tuple[str, str]:
+    """Evaluate a 2D-form completion, in COV-ENV-17's order with
+    the COV-ENV-10 additions. Returns (kind, reason) with kind in
+    {"register", "attempt", "terminal"}:
+
+    - terminal INTENT_INTEGRITY (T1): as the 2C form;
+    - terminal INTENT_VOID (T2): the credential was not of record
+      at the intent's preservation position;
+    - attempt EVIDENCE_MISMATCH: the presented payload is not the
+      preserved COVSIG1-SIGN payload (hash disagreement);
+    - attempt DISPLAY_MISMATCH: the completion's display digest
+      differs from the digest bound into the preserved intent —
+      the approval being completed is not the approval that was
+      displayed;
+    - attempt SIGNATURE_INVALID: the strict layer refuses the
+      presented signature over the preserved payload under the
+      credential's recorded key;
+    - register: the completion conforms.
+    """
+    from realprofile.strictsig import strictsig
+
+    if preserve_payload is None \
+            or not intent_integrity_full(intent, preserve_payload):
+        return "terminal", "INTENT_INTEGRITY"
+    if not credential_of_record_at(cred, intent["preserved_seq"]):
+        return "terminal", "INTENT_VOID"
+    if hashlib.sha256(presented_payload).hexdigest() \
+            != intent["payload_hash"]:
+        return "attempt", "EVIDENCE_MISMATCH"
+    if presented_display_digest != preserve_payload.get("display_digest"):
+        return "attempt", "DISPLAY_MISMATCH"
+    if cred is None or not strictsig.verify(
+            bytes.fromhex(cred["public_key"]),
+            presented_payload, presented_signature).accepted:
+        return "attempt", "SIGNATURE_INVALID"
+    return "register", ""

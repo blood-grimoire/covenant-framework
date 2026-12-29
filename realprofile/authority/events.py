@@ -97,6 +97,16 @@ REASONS = {
     "EVIDENCE_MISMATCH",      # attempt: payload differs from preserved payload
     "SIGNATURE_INVALID",      # attempt: signature not the preserved/verifying one
     "ISSUANCE_REGISTERED",    # key already registered under different evidence
+    # Milestone 2D (policy evaluation + display binding).
+    "POLICY_SUPERSEDED",      # evaluated policy is not the policy of record
+    "TX_MISMATCH",            # R1 / facts disagree with the approval body
+    "OBSERVATION_STALE",      # COV-POL-23: observation lags or exceeds the tip
+    "OBSERVATION_PROVENANCE", # COV-POL-23: asserted tip is not the authoritative tip
+    "APPROVAL_EXPIRED",       # commitment ledger not strictly below expiry
+    "APPROVAL_AGE",           # approval age exceeds the policy bound
+    "POLICY_DESTINATION",     # destination outside the policy set
+    "POLICY_TAG",             # destination tag violates the policy tag mode
+    "DISPLAY_MISMATCH",       # completion display digest != preserved display digest
 }
 
 # The closed class registry. Each entry: the actor kinds admissible
@@ -137,6 +147,14 @@ CLASS_REGISTRY: dict[str, dict] = {
     "reconciliation.decision": {"actors": {"operator"}, "milestone": "2F"},
     "writer.recovery":        {"actors": {"recovery"}, "milestone": "2B"},
     "recovery.claim":         {"actors": {"recovery"}, "milestone": "2B"},
+    # Milestone 2D: the policy of record and its decision-time
+    # evaluation as the writer's recorded acts (COV-POL). DR-03's
+    # table fixes sixteen request classes and names no policy
+    # class; these two are a 2D construction extension, entered
+    # by name here rather than folded silently into another
+    # class (see the milestone 2D record).
+    "policy.register":        {"actors": {"operator"}, "milestone": "2D"},
+    "policy.evaluate":        {"actors": {"approver"}, "milestone": "2D"},
 }
 
 WITHDRAWN_CLASSES = {"accounting.commit"}

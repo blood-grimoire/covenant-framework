@@ -92,10 +92,14 @@ class Stack:
         self.floor_state = _scratch_dir(root, "floor", "operator")
         self.store_state = _scratch_dir(root, "store", "writer")
         self.custody_state = _scratch_dir(root, "custody", "custody")
+        self.codec_state = _scratch_dir(root, "codec", "codec")
+        self.tool_state = _scratch_dir(root, "approval", "approver")
         self.floor = None
         self.anchor = None
         self.writer = None
         self.custody = None
+        self.codec = None
+        self.tool = None
         self.generation = 0
         self.manifest_digest = ""
         self.anchor_pub = ""
@@ -206,6 +210,8 @@ class Stack:
                 _shutdown(comp)
         self.writer = self.anchor = self.floor = None
         self.stop_custody()
+        self.stop_codec()
+        self.stop_tool()
 
     # -- custody (milestone 2C) ------------------------------------------
     def spawn_custody(self) -> dict:
@@ -226,6 +232,41 @@ class Stack:
         if self.custody is None:
             self.spawn_custody()
         return self.custody.request(msg)
+
+    # -- codec + approval tool (milestone 2D) ----------------------------
+    def spawn_codec(self) -> dict:
+        if self.codec is not None:
+            return self.codec.request({"op": "status"})
+        self.codec = self.launcher.spawn(
+            "codec", state_root_override=self.codec_state)
+        return self.codec.request({"op": "status"})
+
+    def stop_codec(self) -> None:
+        if self.codec is not None:
+            _shutdown(self.codec)
+            self.codec = None
+
+    def codec_op(self, msg: dict) -> dict:
+        if self.codec is None:
+            self.spawn_codec()
+        return self.codec.request(msg)
+
+    def spawn_tool(self) -> dict:
+        if self.tool is not None:
+            return self.tool.request({"op": "status"})
+        self.tool = self.launcher.spawn(
+            "approval-tool", state_root_override=self.tool_state)
+        return self.tool.request({"op": "status"})
+
+    def stop_tool(self) -> None:
+        if self.tool is not None:
+            _shutdown(self.tool)
+            self.tool = None
+
+    def tool_op(self, msg: dict) -> dict:
+        if self.tool is None:
+            self.spawn_tool()
+        return self.tool.request(msg)
 
     # -- requests ---------------------------------------------------------
     def build(self, actor_name: str, cls: str, payload_obj, *,

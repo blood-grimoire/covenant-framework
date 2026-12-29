@@ -61,6 +61,22 @@ IDENTITIES = {
         "Independent verifier identity. State directory exists; no 2A "
         "component runs under it.",
     ),
+    # Milestone 2D additions: the codec component and the approval
+    # tool each run under their own dedicated identity (the DR-04
+    # rule generalizes: a component's surface is its own identity,
+    # never another component's).
+    "codec": (
+        "covenant-codec",
+        "Codec component identity (milestone 2D): serves the "
+        "codec-only artifact behind the three-layer boundary. Holds "
+        "no keys and no authority state.",
+    ),
+    "approver": (
+        "covenant-approver",
+        "Approval tool identity (milestone 2D): runs the COV-ATH-07 "
+        "approval sequence and the display ceremony. Holds no keys; "
+        "custody signs, the writer records.",
+    ),
 }
 
 # The floor keeper runs under the operator identity (closure package 1.1).
@@ -69,6 +85,8 @@ ROLE_IDENTITY = {
     "floor-keeper": "operator",
     "writer": "writer",
     "custody": "custody",
+    "codec": "codec",
+    "approval-tool": "approver",
     "probe": "signer",
     "echo": "verifier",  # harness test role only; not a candidate component
 }
@@ -81,6 +99,8 @@ STATE_SUBDIRS = {
     "custody": ["custody"],
     "signer": ["signer"],
     "verifier": ["verifier"],
+    "codec": ["codec"],
+    "approver": ["approval"],
 }
 
 

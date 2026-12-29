@@ -1,4 +1,4 @@
-"""The authority writer (milestones 2B-2C).
+"""The authority writer (milestones 2B-2D).
 
 One process under the covenant-writer identity, launched through the
 2A launcher, holding the authority store and speaking to the anchor
@@ -14,6 +14,20 @@ the closure package section 2 four-row revocation mapping. The
 writer holds no credential keys: enrollment proofs and issuance
 signatures are verified against the recorded COVCRED1 public keys,
 and the keys themselves live only in custody.
+
+Milestone 2D adds the policy classes (policy.register,
+policy.evaluate) and the full-envelope issuance form: a preserved
+intent now precedes its signature (COV-ENV-17: intent precedes
+signature), binds the COV-ENV-10 signing payload by hash together
+with the approval display digest, and completes against the
+strict acceptance layer (COV-ENV-16, realprofile.strictsig),
+which also verifies enrollment proofs of possession from this
+milestone. The 2C laboratory form (COVISS1) is unchanged. The
+writer holds no codec: transaction representations reach it as
+bytes whose SHA-512Half it recomputes itself, and the policy
+evaluation runs over the approval body, the recorded policy, its
+own state, and transaction facts bound to those bytes by that
+recomputation.
 
 The writer is the only process that opens the store (DR2-F03: every
 other consumer reads through the writer's bounded authenticated read
@@ -52,7 +66,14 @@ import os
 from realprofile.authority import credentials as credm
 from realprofile.authority import events as evt
 from realprofile.authority import requests as reqm
-from realprofile.authority.store import Store, StoreRefusal, schema_digest
+from realprofile.authority.store import (Store, StoreRefusal,
+                                         policy_state_digest,
+                                         schema_digest)
+from realprofile.core import envelope as env_mod
+from realprofile.core import evaluate as eval_mod
+from realprofile.core import policy as policy_mod
+from realprofile.core.canon import Refusal
+from realprofile.strictsig import strictsig
 from realprofile.trustroots import ed25519
 from realprofile.trustroots.channel import Channel
 from realprofile.trustroots.framing import fsync_dir
@@ -69,7 +90,7 @@ RELEASE_RECORD_DIGEST = (
 # milestones' classes stay open (the 2B battery runs against this
 # same writer).
 MILESTONE_ORDER = {"2A": 0, "2B": 1, "2C": 2, "2D": 3, "2E": 4, "2F": 5}
-WRITER_MILESTONE = "2C"
+WRITER_MILESTONE = "2D"
 
 # The inert configuration identity (the COVCFG1 analogue for this
 # milestone): gate.production binds it, and a substitution refuses
@@ -134,6 +155,14 @@ class Writer:
         }
         self.kill_after = cfg.get("kill_after") or None
         self.kill_class = cfg.get("kill_class") or None
+        # The harness authoritative tip (COV-POL-23 / D2-T15): the
+        # validated-ledger tip the harness asserts through its own
+        # configuration channel — a provenance distinct from any
+        # request's recorded observation, against which an
+        # observation's asserted tip is checked. None when the
+        # profile does not configure one.
+        tip = cfg.get("harness_tip")
+        self.harness_tip = int(tip) if tip is not None else None
         self.refusal: str | None = None
         self.mode = "refused"
         self._eval_notes: dict = {}
@@ -227,7 +256,7 @@ class Writer:
                 "covrev1_entry_digest": COVREV1_ENTRY_DIGEST,
                 "stage2_release_record_digest": RELEASE_RECORD_DIGEST,
                 "schema_digest": schema_digest(),
-                "writer_profile": "authority-writer-2C",
+                "writer_profile": "authority-writer-2D",
             }
             try:
                 self.store = Store.create(db_path, genesis_payload)
@@ -748,17 +777,56 @@ class Writer:
             if st.credential(ref) is None:
                 return R, "CREDENTIAL_NOT_FOUND"
             ledger = p.get("issuance_ledger")
-            if not isinstance(ledger, int) or ledger < 0 \
-                    or ledger > st.head()[0]:
-                return R, "PAYLOAD_INVALID"
-            if not credm.HEX64_RE.match(p.get("payload_hash") or "") \
-                    or not credm.HEX128_RE.match(p.get("signature") or ""):
-                return R, "PAYLOAD_INVALID"
+            full_form = "display_digest" in p
+            if full_form:
+                # Milestone 2D form (COV-ENV-10 / COV-ENV-17):
+                # the intent precedes its signature — no signature
+                # is carried; the payload is the COVSIG1-SIGN block
+                # bound by hash; the approval display digest binds
+                # the display ceremony into the intent; the
+                # issuance ledger is a ledger index, bounded by
+                # the freshness evaluation, not by this writer's
+                # event positions.
+                if p.get("signature"):
+                    return R, "PAYLOAD_INVALID"
+                if not isinstance(ledger, int) or ledger < 1 \
+                        or ledger > 4294967295:
+                    return R, "PAYLOAD_INVALID"
+                if not credm.HEX64_RE.match(p.get("payload_hash") or "") \
+                        or not credm.HEX64_RE.match(
+                            p.get("display_digest") or ""):
+                    return R, "PAYLOAD_INVALID"
+            else:
+                # Milestone 2C laboratory form (COVISS1), unchanged.
+                if not isinstance(ledger, int) or ledger < 0 \
+                        or ledger > st.head()[0]:
+                    return R, "PAYLOAD_INVALID"
+                if not credm.HEX64_RE.match(p.get("payload_hash") or "") \
+                        or not credm.HEX128_RE.match(
+                            p.get("signature") or ""):
+                    return R, "PAYLOAD_INVALID"
             existing = st.intent(ref, env)
             if existing is not None:
-                if (existing["issuance_ledger"] == ledger
+                if full_form:
+                    prev = st.get_event(existing["preserved_seq"])
+                    prev_payload = {}
+                    if prev is not None:
+                        try:
+                            prev_payload = json.loads(
+                                prev["payload"].decode())
+                        except Exception:
+                            prev_payload = {}
+                    same = (
+                        existing["issuance_ledger"] == ledger
                         and existing["payload_hash"] == p["payload_hash"]
-                        and existing["signature"] == p["signature"]):
+                        and prev_payload.get("display_digest")
+                        == p.get("display_digest"))
+                else:
+                    same = (
+                        existing["issuance_ledger"] == ledger
+                        and existing["payload_hash"] == p["payload_hash"]
+                        and existing["signature"] == p["signature"])
+                if same:
                     self._eval_notes = {
                         "already_preserved": True,
                         "preserved_seq": existing["preserved_seq"],
@@ -782,7 +850,134 @@ class Writer:
             if intent["state"] == "registered":
                 return R, "STATE_CONFLICT"
             return G, ""
+        if cls == "policy.register":
+            return self._evaluate_policy_register(p, req)
+        if cls == "policy.evaluate":
+            return self._evaluate_policy_evaluate(p, req)
         return R, "UNKNOWN_CLASS"
+
+    def _evaluate_policy_register(self, p: dict,
+                                  req: dict) -> tuple[int, str]:
+        """policy.register: the COVPOL1 policy of record for a
+        mandate lineage. The body parses strictly or the request
+        refuses; version discipline is the registry's own: the
+        first registration for a lineage is version 1 (the parser
+        enforces the zero predecessor), a superseding registration
+        is exactly the next version naming the current policy's
+        digest as its predecessor, and the request binds the
+        current policy state digest as its expected predecessor
+        (ZERO32 for the first registration)."""
+        st = self.store
+        G, R = evt.DECISION_GRANT, evt.DECISION_REFUSAL
+        lineage = p.get("lineage", "")
+        if req["object_digest"] != reqm.object_digest_for(lineage):
+            return R, "PAYLOAD_INVALID"
+        m = st.mandate(lineage)
+        if m is None:
+            return R, "OBJECT_NOT_FOUND"
+        if m["state"] == "stopped":
+            return R, "MANDATE_STOPPED"
+        try:
+            pol = policy_mod.parse_policy(p.get("body", ""))
+        except Refusal:
+            return R, "PAYLOAD_INVALID"
+        if p.get("policy_digest") != pol.digest \
+                or p.get("policy_id") != pol.policy_id \
+                or p.get("version") != pol.version:
+            return R, "PAYLOAD_INVALID"
+        current = st.policy(lineage)
+        if current is None:
+            if pol.version != 1:
+                return R, "PAYLOAD_INVALID"
+            if req["expected_predecessor"] != evt.ZERO32:
+                return R, "STALE"
+        else:
+            if pol.version != current["version"] + 1:
+                return R, "PAYLOAD_INVALID"
+            if pol.predecessor_digest != current["policy_digest"]:
+                return R, "PAYLOAD_INVALID"
+            want = bytes.fromhex(current["state_digest"])
+            if req["expected_predecessor"] != want:
+                return R, "STALE"
+        self._eval_notes = {
+            "policy_registered": True,
+            "policy_id": pol.policy_id,
+            "version": pol.version,
+            "policy_digest": pol.digest,
+            "policy_state_digest": policy_state_digest(
+                lineage, pol.policy_id, pol.version, pol.digest),
+        }
+        return G, ""
+
+    def _evaluate_policy_evaluate(self, p: dict,
+                                  req: dict) -> tuple[int, str]:
+        """policy.evaluate: the recorded decision-time evaluation
+        (COV-POL). The writer evaluates from its own records: the
+        policy of record (a request naming any other digest
+        refuses POLICY_SUPERSEDED — the decision-time staleness
+        rule), the mandate and accounting state, the approval body
+        parsed strictly, R2 recomputed from the presented R1 bytes
+        by the writer itself, and the COV-POL-23 freshness rule
+        against the harness authoritative tip held through the
+        writer's configuration channel (D2-T15: one channel cannot
+        supply both the observation and its own freshness
+        assertion). The evaluation itself is the shared
+        interpreter (realprofile.core.evaluate)."""
+        st = self.store
+        G, R = evt.DECISION_GRANT, evt.DECISION_REFUSAL
+        lineage = p.get("lineage", "")
+        if req["object_digest"] != reqm.object_digest_for(lineage):
+            return R, "PAYLOAD_INVALID"
+        record = st.policy(lineage)
+        if record is None:
+            return R, "OBJECT_NOT_FOUND"
+        if p.get("policy_digest") != record["policy_digest"]:
+            return R, "POLICY_SUPERSEDED"
+        try:
+            pol = policy_mod.parse_policy(record["body"])
+        except Refusal:
+            return R, "PAYLOAD_INVALID"
+        try:
+            envelope = env_mod.parse_body(p.get("body", ""))
+        except Refusal:
+            return R, "PAYLOAD_INVALID"
+        if envelope.policy_digest != record["policy_digest"]:
+            return R, "POLICY_SUPERSEDED"
+        try:
+            r1 = bytes.fromhex(p.get("r1") or "")
+        except ValueError:
+            return R, "PAYLOAD_INVALID"
+        r2 = env_mod.sha512half(env_mod.TXN_PREFIX + r1).hex()
+        if r2 != envelope.tx_id:
+            return R, "TX_MISMATCH"
+        if not credm.HEX64_RE.match(p.get("display_digest") or ""):
+            return R, "PAYLOAD_INVALID"
+        facts = p.get("tx_facts") or {}
+        for key in ("destination", "amount", "fee", "account",
+                    "last_ledger_sequence", "signing_pub_key"):
+            if key not in facts:
+                return R, "PAYLOAD_INVALID"
+        observation = p.get("observation") or {}
+        m = st.mandate(lineage)
+        if m is None:
+            return R, "OBJECT_NOT_FOUND"
+        acct = st.accounting(lineage)
+        result = eval_mod.evaluate(
+            pol, envelope.fields, facts,
+            {"mandate_active": m["state"] == "active",
+             "committed": acct["committed_total"],
+             "reserved": acct["reserved_total"]},
+            observation, self.harness_tip)
+        self._eval_notes = {
+            "evaluation_permitted": result.permitted,
+            "envelope_digest": envelope.digest,
+            "policy_digest": record["policy_digest"],
+            "display_digest": p.get("display_digest"),
+            "outcomes": result.outcomes,
+        }
+        if not result.permitted:
+            return R, result.refusal_reason
+        return G, ""
 
     def _check_enrollment(self, p: dict, req: dict,
                           reconcile: bool) -> tuple[int, str, dict | None]:
@@ -829,8 +1024,12 @@ class Writer:
         payload = credm.enrollment_payload(
             blk["credential_ref"], p["credential_digest"],
             p.get("enrollment_ledger"))
-        if not ed25519.verify(bytes.fromhex(blk["public_key"]),
-                              payload, sig):
+        # Corrected draft section 3, rule 2(b) as amended: the
+        # proof is verified under COV-ENV-16 — the strict layer —
+        # from milestone 2D (2C verified through OpenSSL EVP; the
+        # divergence is recorded in the 2D record).
+        if not strictsig.verify(bytes.fromhex(blk["public_key"]),
+                                payload, sig).accepted:
             return R, "POSSESSION_UNPROVEN", None
         return G, "", blk
 
@@ -893,9 +1092,16 @@ class Writer:
             except Exception:
                 preserve_payload = None
         cred = st.credential(ref)
-        kind, reason = credm.assess_completion(
-            intent, cred, preserve_payload, presented_payload,
-            presented_sig)
+        if preserve_payload is not None \
+                and "display_digest" in preserve_payload:
+            # Milestone 2D full-envelope form.
+            kind, reason = credm.assess_completion_full(
+                intent, cred, preserve_payload, presented_payload,
+                presented_sig, p.get("display_digest"))
+        else:
+            kind, reason = credm.assess_completion(
+                intent, cred, preserve_payload, presented_payload,
+                presented_sig)
         if kind == "register":
             self._eval_notes = {
                 "issuance_registered": True,
@@ -1473,6 +1679,13 @@ class Writer:
                     "anchor_record": covering(ev)}
         if kind == "mandate":
             row = st.mandate(str(msg["key"]))
+            if row is None:
+                return {**base, "record": None, "position": None}
+            ev = st.get_event(row["updated_seq"])
+            return {**base, "record": row, "position": row["updated_seq"],
+                    "anchor_record": covering(ev)}
+        if kind == "policy":
+            row = st.policy(str(msg["key"]))
             if row is None:
                 return {**base, "record": None, "position": None}
             ev = st.get_event(row["updated_seq"])

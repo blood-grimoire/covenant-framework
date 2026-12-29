@@ -1,0 +1,501 @@
+{
+ "artifact": "covenant-codec-only-artifact",
+ "closure_module_count": 61,
+ "closure_modules": [
+  "xrpl",
+  "xrpl.constants",
+  "xrpl.core",
+  "xrpl.core.addresscodec",
+  "xrpl.core.addresscodec.codec",
+  "xrpl.core.addresscodec.exceptions",
+  "xrpl.core.addresscodec.main",
+  "xrpl.core.addresscodec.utils",
+  "xrpl.core.binarycodec",
+  "xrpl.core.binarycodec.binary_wrappers",
+  "xrpl.core.binarycodec.binary_wrappers.binary_parser",
+  "xrpl.core.binarycodec.binary_wrappers.binary_serializer",
+  "xrpl.core.binarycodec.definitions",
+  "xrpl.core.binarycodec.definitions.definitions",
+  "xrpl.core.binarycodec.definitions.field_header",
+  "xrpl.core.binarycodec.definitions.field_info",
+  "xrpl.core.binarycodec.definitions.field_instance",
+  "xrpl.core.binarycodec.exceptions",
+  "xrpl.core.binarycodec.main",
+  "xrpl.core.binarycodec.types",
+  "xrpl.core.binarycodec.types.account_id",
+  "xrpl.core.binarycodec.types.amount",
+  "xrpl.core.binarycodec.types.blob",
+  "xrpl.core.binarycodec.types.currency",
+  "xrpl.core.binarycodec.types.hash",
+  "xrpl.core.binarycodec.types.hash128",
+  "xrpl.core.binarycodec.types.hash160",
+  "xrpl.core.binarycodec.types.hash192",
+  "xrpl.core.binarycodec.types.hash256",
+  "xrpl.core.binarycodec.types.int",
+  "xrpl.core.binarycodec.types.int32",
+  "xrpl.core.binarycodec.types.issue",
+  "xrpl.core.binarycodec.types.number",
+  "xrpl.core.binarycodec.types.path_set",
+  "xrpl.core.binarycodec.types.serialized_type",
+  "xrpl.core.binarycodec.types.st_array",
+  "xrpl.core.binarycodec.types.st_object",
+  "xrpl.core.binarycodec.types.uint",
+  "xrpl.core.binarycodec.types.uint16",
+  "xrpl.core.binarycodec.types.uint32",
+  "xrpl.core.binarycodec.types.uint64",
+  "xrpl.core.binarycodec.types.uint8",
+  "xrpl.core.binarycodec.types.vector256",
+  "xrpl.core.binarycodec.types.xchain_bridge",
+  "xrpl.models",
+  "xrpl.models.amounts",
+  "xrpl.models.amounts.amount",
+  "xrpl.models.amounts.clawback_amount",
+  "xrpl.models.amounts.issued_currency_amount",
+  "xrpl.models.amounts.mpt_amount",
+  "xrpl.models.base_model",
+  "xrpl.models.currencies",
+  "xrpl.models.currencies.currency",
+  "xrpl.models.currencies.issued_currency",
+  "xrpl.models.currencies.mpt_currency",
+  "xrpl.models.currencies.xrp",
+  "xrpl.models.exceptions",
+  "xrpl.models.required",
+  "xrpl.models.types",
+  "xrpl.utils",
+  "xrpl.utils.xrp_conversions"
+ ],
+ "construction": "correction record section 9.2 (DR4-F01 option 1)",
+ "definitions": {
+  "bytes": 138515,
+  "path": "xrpl/core/binarycodec/definitions/definitions.json",
+  "sha256": "dbd5c60a3b0fffa6c88a71414c5a0e8225192c90161886fe552d70f17e8cf2ff"
+ },
+ "dependencies": [
+  {
+   "bytes": 5621,
+   "files": [
+    "vendor/base58/__init__.py"
+   ],
+   "sha256": "11a36f4d3ce51dfc1043f3218591ac4eb1ceb172919cebe05b52a5bcc8d245c2",
+   "wheel": "base58-2.1.1-py3-none-any.whl"
+  },
+  {
+   "bytes": 45571,
+   "files": [
+    "vendor/typing_extensions.py"
+   ],
+   "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+   "wheel": "typing_extensions-4.16.0-py3-none-any.whl"
+  }
+ ],
+ "external_closure": [
+  "base58",
+  "typing_extensions"
+ ],
+ "file_count": 65,
+ "files": [
+  {
+   "bytes": 740,
+   "origin": "upstream-verbatim",
+   "path": "LICENSE",
+   "sha256": "21aab20d9f6e42505121cec6bd8636a12defffb8d0e91a9ca9e6d22a1bacacda"
+  },
+  {
+   "bytes": 4059,
+   "origin": "dependency:base58-2.1.1-py3-none-any.whl",
+   "path": "vendor/base58/__init__.py",
+   "sha256": "ec7bc75fe227f2f63f009206a8f621311ba26d8916344534ca2aae6a90832a9c"
+  },
+  {
+   "bytes": 165012,
+   "origin": "dependency:typing_extensions-4.16.0-py3-none-any.whl",
+   "path": "vendor/typing_extensions.py",
+   "sha256": "4040ca1a1ecbee00d1385c12a93084d1c5bd46f0b774f07e5ae7e91c4f55e696"
+  },
+  {
+   "bytes": 567,
+   "origin": "artifact-local-initializer",
+   "path": "xrpl/__init__.py",
+   "sha256": "76ad8f6ff3abda4512b2f92dd45ae7a43c2676b8975f0f254776103064924a15"
+  },
+  {
+   "bytes": 2411,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/constants.py",
+   "sha256": "27e49d2b17c52b96414c851a1c05a510853543ec18b8383aee2b3ab24552c675"
+  },
+  {
+   "bytes": 567,
+   "origin": "artifact-local-initializer",
+   "path": "xrpl/core/__init__.py",
+   "sha256": "76ad8f6ff3abda4512b2f92dd45ae7a43c2676b8975f0f254776103064924a15"
+  },
+  {
+   "bytes": 1132,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/addresscodec/__init__.py",
+   "sha256": "3b7167d52311a1a2afb9483c1a457324390567c1ed566dc6cea56be58d8cc520"
+  },
+  {
+   "bytes": 7175,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/addresscodec/codec.py",
+   "sha256": "0d7ea0ba013f58eb968ebcb8cde75e19b1ba6352da9c3b6b6d6fc0d25d75e2cc"
+  },
+  {
+   "bytes": 195,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/addresscodec/exceptions.py",
+   "sha256": "ed9857809cb8ccfd0f66242c862814d3d4df1a9777bd0e42c952038c7b028b81"
+  },
+  {
+   "bytes": 5735,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/addresscodec/main.py",
+   "sha256": "63c845b52f601f49b5a8f5c454ad7a649bf059aefde8bef07deeb650f5829a5f"
+  },
+  {
+   "bytes": 238,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/addresscodec/utils.py",
+   "sha256": "c009904737284fcf9655ce363609339598290a119349e41e27c981915ec013b2"
+  },
+  {
+   "bytes": 855,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/__init__.py",
+   "sha256": "7f85b5979191587b70c706e5fab84d2ab1b43f338f5c9563920249c0bb6ae209"
+  },
+  {
+   "bytes": 297,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/binary_wrappers/__init__.py",
+   "sha256": "7878ed49c31893c817f3c33ff1608be4f7e4f365eeff587571c7a7bad9be03e3"
+  },
+  {
+   "bytes": 8941,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/binary_wrappers/binary_parser.py",
+   "sha256": "61cac6c96bfacef279e0a2004fe80d9d5077e7eb0320016c036bafda932fd825"
+  },
+  {
+   "bytes": 4596,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/binary_wrappers/binary_serializer.py",
+   "sha256": "d52d3f3d6443fbdb00216bcabae408899cf1a9290b19517a3ee23a60ae7cbc48"
+  },
+  {
+   "bytes": 1174,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/definitions/__init__.py",
+   "sha256": "4747d801e2388ab46c25d3c48c099bb72c989d69156d1bea1754c0d79f1e56aa"
+  },
+  {
+   "bytes": 138515,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/definitions/definitions.json",
+   "sha256": "dbd5c60a3b0fffa6c88a71414c5a0e8225192c90161886fe552d70f17e8cf2ff"
+  },
+  {
+   "bytes": 9973,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/definitions/definitions.py",
+   "sha256": "147e6e79cef80a3254a47c30ce986953fcb1c1777089f5465912e04bcf7e2ba4"
+  },
+  {
+   "bytes": 2062,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/definitions/field_header.py",
+   "sha256": "8787ba9eb970e65478c1f0783e8e05f0a284c1ce0e6be784e269b48c0bfac0f9"
+  },
+  {
+   "bytes": 1224,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/definitions/field_info.py",
+   "sha256": "4a09a70f2a11ee5c637e46c2c2949018c718cd81d173bf61a234bf4986540f5e"
+  },
+  {
+   "bytes": 1959,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/definitions/field_instance.py",
+   "sha256": "6275d5a80567585f11c3905ee8238b2415923eb8134d7c79725ca3b8612a01a9"
+  },
+  {
+   "bytes": 192,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/exceptions.py",
+   "sha256": "2dab9a44d1c037e5236a44ab737b2b71881459e8cffbc5c031d5733702fe9c91"
+  },
+  {
+   "bytes": 8593,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/main.py",
+   "sha256": "35c7b2f37eb26d82f022278ac21bcfcbce2e038c541cf8ea08b32fd631fefdc2"
+  },
+  {
+   "bytes": 1612,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/__init__.py",
+   "sha256": "c910479619cfe71dfce27b5b333036dee6260fcdd3693c8834e2ad65524492f3"
+  },
+  {
+   "bytes": 2943,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/account_id.py",
+   "sha256": "1c3b4f1ba4812fcfd97ac61d6bda5825684eec49c8f032801167cb30ab983840"
+  },
+  {
+   "bytes": 17854,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/amount.py",
+   "sha256": "eef0249dd212f05e71794f2016126841ec86caed714999f92e7c194aff7d84cd"
+  },
+  {
+   "bytes": 1987,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/blob.py",
+   "sha256": "d4e3139c4f0b3272bc01f529f134f21811a69982318b2851d9e0fba1be45bf17"
+  },
+  {
+   "bytes": 4715,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/currency.py",
+   "sha256": "c16a5c8b40f0a393264cb528c7c020e812ea68b0a47e5b5cbba533d84f829417"
+  },
+  {
+   "bytes": 2677,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/hash.py",
+   "sha256": "a466f2a1ba26446d7382d26fbcb2565f6846b968f7874b4afa266485b07c97a8"
+  },
+  {
+   "bytes": 1522,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/hash128.py",
+   "sha256": "a545f460f06e06267832cee683fee54de4ed56a99d1752d768fb6c8068e8c980"
+  },
+  {
+   "bytes": 605,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/hash160.py",
+   "sha256": "78492ecf2dea00bf88d2a1d8a2953d595329d928e7aa0e3688352b9dff3b6250"
+  },
+  {
+   "bytes": 625,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/hash192.py",
+   "sha256": "cf2927b317ac0c2ed50e78c62a0f0bf4f29285a488c9e631d2e7185889396dbb"
+  },
+  {
+   "bytes": 606,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/hash256.py",
+   "sha256": "e6af8fef248c700b2dfc7f2ad9bc11934d27caff51ec7b4c6cbd436b62899a8e"
+  },
+  {
+   "bytes": 691,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/int.py",
+   "sha256": "683dc4f85abd629b1859077a907d0373d7b2ea0da02ce5c04d0a7a9423b55079"
+  },
+  {
+   "bytes": 2533,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/int32.py",
+   "sha256": "133ef36e4a9135970a3280b16fcf50c94af54aca0d63b74511a52ed772748357"
+  },
+  {
+   "bytes": 7113,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/issue.py",
+   "sha256": "7f54a3619784f0f327bf3a62f61b8c253e39f5c53652d7f1b4972aa0477de5ba"
+  },
+  {
+   "bytes": 13010,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/number.py",
+   "sha256": "c7f29d441fce50907bed2b3098ce8bd7e2178ab07f9f266124b3b0cecd3a75e3"
+  },
+  {
+   "bytes": 11326,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/path_set.py",
+   "sha256": "95df98321f48a74e0f855dfa1ec9fa26ee80b1ef40b54b23f5e39d00316fa020"
+  },
+  {
+   "bytes": 2759,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/serialized_type.py",
+   "sha256": "02b8c5581e298b8058c4f06e4f63e43aa920d83471ad603302d5f7352b645c2c"
+  },
+  {
+   "bytes": 4310,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/st_array.py",
+   "sha256": "30f78ec528f9d146c50ecbd756358bee95796276073c7a019649d865ff81abd4"
+  },
+  {
+   "bytes": 12237,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/st_object.py",
+   "sha256": "725f6eee9934d78212763f5de72947cb72949d1a8f15e8fa1719c614c3c6dba0"
+  },
+  {
+   "bytes": 3468,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/uint.py",
+   "sha256": "92713bc2017770f0c96b569ae977401d4984445c26dc856974d407ec3f73caa0"
+  },
+  {
+   "bytes": 2060,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/uint16.py",
+   "sha256": "e6fed9017291853deb8bd08baf649b2c897173366246ccf4c5aa2ab5c28817ff"
+  },
+  {
+   "bytes": 2280,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/uint32.py",
+   "sha256": "c0ff238f74f66c05caebec305bef3ce169741f6b461e08ef4d4644ce3b11f32c"
+  },
+  {
+   "bytes": 3493,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/uint64.py",
+   "sha256": "05565bbd1ba6d4ec50c5073b9f39fe21170a4bd3b4f115a7f911cc95b3c1439d"
+  },
+  {
+   "bytes": 1996,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/uint8.py",
+   "sha256": "fadfb82a72d5c10511931f68fcac1aaeace4ef4c6bb35907e9d4f4b1b65fadc6"
+  },
+  {
+   "bytes": 2877,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/vector256.py",
+   "sha256": "9909323aa7551632c86881b183eda377a14893205987644cd258da3be99d6a8a"
+  },
+  {
+   "bytes": 3425,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/core/binarycodec/types/xchain_bridge.py",
+   "sha256": "d829a37e6c4ed20a2224072286cccd605fa0e30ab1435f91095a8f3593690bd9"
+  },
+  {
+   "bytes": 567,
+   "origin": "artifact-local-initializer",
+   "path": "xrpl/models/__init__.py",
+   "sha256": "76ad8f6ff3abda4512b2f92dd45ae7a43c2676b8975f0f254776103064924a15"
+  },
+  {
+   "bytes": 679,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/amounts/__init__.py",
+   "sha256": "a6f80f1375b979553a83cfabed74439c7e6a3cfab7a4aa4e6a7e28f00957ffd7"
+  },
+  {
+   "bytes": 2009,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/amounts/amount.py",
+   "sha256": "c0b08cd1d2d0a6bba41b4e74b5919fdc6ecb46c28deddc278719df57fc2aa361"
+  },
+  {
+   "bytes": 464,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/amounts/clawback_amount.py",
+   "sha256": "a8c7f0163a0e44e2e91eeb08e639dee8d6e009b546d3ec21d13df9064059fa9c"
+  },
+  {
+   "bytes": 1275,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/amounts/issued_currency_amount.py",
+   "sha256": "d427fb47e06aa492252a0a8eef0c6555514b77a1f2a9403dafd911342b1b46ed"
+  },
+  {
+   "bytes": 1140,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/amounts/mpt_amount.py",
+   "sha256": "20b8f1cc33bc8353d3c96951ecf66b5f6e3bc384f57c626484760178117479f3"
+  },
+  {
+   "bytes": 16298,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/base_model.py",
+   "sha256": "621595716a19459f0f2d4ab6d7a7afe7f06e8c76d8554bbe04cd268d4a4cd46c"
+  },
+  {
+   "bytes": 458,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/currencies/__init__.py",
+   "sha256": "a8bd15582dff27dd5feafd9900df06cc71f6402882ee033028cce7ce9519385b"
+  },
+  {
+   "bytes": 393,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/currencies/currency.py",
+   "sha256": "f30e402ac0a6d22b96e3971474fe4712250a5a9f5d48e2ce8a18ff8e9a7a7e7b"
+  },
+  {
+   "bytes": 2159,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/currencies/issued_currency.py",
+   "sha256": "02f77ae144a3eebc8e521f3973b8fcbc1a406a783ad03936442192f4ac3342b8"
+  },
+  {
+   "bytes": 1770,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/currencies/mpt_currency.py",
+   "sha256": "af0e95cddb67cecb5b14877c8eeb653d847282a35183076ec147b2bd23171f74"
+  },
+  {
+   "bytes": 2897,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/currencies/xrp.py",
+   "sha256": "543b3dbc66a3cb1e3ad3fa61a422ef711dd08f8857c37f8b34902820c03a0c92"
+  },
+  {
+   "bytes": 172,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/exceptions.py",
+   "sha256": "e287cdc7cdf3e715ef84eebeeb20fa9118f5b672604456c3c84ca4038a9ac6f1"
+  },
+  {
+   "bytes": 288,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/required.py",
+   "sha256": "97b2ff6cd4842f12c343067ad0372afbe5f9672e09bbadbe7fd98307df6a1ef3"
+  },
+  {
+   "bytes": 750,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/models/types.py",
+   "sha256": "c5e52f465f32e20958b13e040c8935513d4abf499ef19cab9705a80306144dbc"
+  },
+  {
+   "bytes": 567,
+   "origin": "artifact-local-initializer",
+   "path": "xrpl/utils/__init__.py",
+   "sha256": "76ad8f6ff3abda4512b2f92dd45ae7a43c2676b8975f0f254776103064924a15"
+  },
+  {
+   "bytes": 3473,
+   "origin": "upstream-verbatim",
+   "path": "xrpl/utils/xrp_conversions.py",
+   "sha256": "0d9713627d1e008d81af671cfc74d69cf46c6ca50ec7033e36103ad08523dc4b"
+  }
+ ],
+ "replaced_initializers": [
+  "xrpl/__init__.py",
+  "xrpl/core/__init__.py",
+  "xrpl/models/__init__.py",
+  "xrpl/utils/__init__.py"
+ ],
+ "source_wheel": {
+  "bytes": 353060,
+  "name": "xrpl_py-5.2.2-py3-none-any.whl",
+  "sha256": "6f280e48d11a56b0789b95c5c5b1296232d6f2a1e6b6e0838afbfd5e6a53968b"
+ },
+ "total_bytes": 510295,
+ "tree_digest": "7494f1c56eab5d7826b5d509e1ed9ed0a5633978b21cbc8bf82f73b7e6c67365"
+}
