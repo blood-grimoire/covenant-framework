@@ -27,7 +27,8 @@ lifecycle belongs to a later milestone (credential and issuance
 classes — 2C; settlement/reconciliation surfaces exercised only
 through recovery in 2B) are registered here so the registry is
 complete, and the 2B writer refuses them with CLASS_DEFERRED rather
-than pretending they do not exist.
+than pretending they do not exist. (The credential and issuance
+classes opened in milestone 2C.)
 """
 
 from __future__ import annotations
@@ -80,6 +81,22 @@ REASONS = {
     "GENERATION_MISMATCH",
     "STORAGE_ORDINARY_EXHAUSTED",
     "PAYLOAD_INVALID",
+    # Milestone 2C (credential + issuance lifecycle).
+    "CREDENTIAL_NOT_FOUND",   # no credential under the named reference
+    "CREDENTIAL_REF_BOUND",   # reference permanently bound to another block
+    "CREDENTIAL_TERMINAL",    # credential already superseded / revoked
+    "KEY_INVALID",            # COV-ENV-11 registration checks fail
+    "POSSESSION_UNPROVEN",    # COV-ENV-15 rule 2(b) proof fails
+    "LEDGER_MISMATCH",        # enrollment ledger is not this event's position
+    "INTERVAL_CONFLICT",      # approver already holds an active credential
+    "INTENT_NOT_FOUND",       # no preserved intent under the uniqueness key
+    "INTENT_EXISTS",          # key preserved with differing intent content
+    "INTENT_CLOSED",          # intent terminally closed (T1/T2/T3)
+    "INTENT_INTEGRITY",       # T1: preserved record fails its integrity check
+    "INTENT_VOID",            # T2: credential not of record at the observation
+    "EVIDENCE_MISMATCH",      # attempt: payload differs from preserved payload
+    "SIGNATURE_INVALID",      # attempt: signature not the preserved/verifying one
+    "ISSUANCE_REGISTERED",    # key already registered under different evidence
 }
 
 # The closed class registry. Each entry: the actor kinds admissible

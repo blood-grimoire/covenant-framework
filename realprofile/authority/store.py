@@ -34,7 +34,7 @@ import json
 import os
 import sqlite3
 
-from realprofile.authority import events
+from realprofile.authority import credentials, events
 
 SQLITE_VERSION_PIN = "3.45.1"
 LIBSQLITE_PATH = "/usr/lib/x86_64-linux-gnu/libsqlite3.so.0"
@@ -127,11 +127,47 @@ CREATE TABLE overlays(
   outcome TEXT NOT NULL,
   recorded_seq INTEGER NOT NULL
 );
+CREATE TABLE credentials(
+  credential_ref TEXT PRIMARY KEY,
+  approver TEXT NOT NULL,
+  credential_digest TEXT NOT NULL UNIQUE,
+  public_key TEXT NOT NULL,
+  cred_class TEXT NOT NULL,
+  state TEXT NOT NULL,
+  effective_from INTEGER NOT NULL,
+  effective_until INTEGER,
+  state_digest TEXT NOT NULL,
+  updated_seq INTEGER NOT NULL
+);
+CREATE TABLE issuance_intents(
+  credential_ref TEXT NOT NULL,
+  envelope_digest TEXT NOT NULL,
+  issuance_ledger INTEGER NOT NULL,
+  payload_hash TEXT NOT NULL,
+  signature TEXT NOT NULL,
+  state TEXT NOT NULL,
+  closure_class TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_attempt_seq INTEGER,
+  last_attempt_reason TEXT,
+  preserved_seq INTEGER NOT NULL,
+  registered_seq INTEGER,
+  state_digest TEXT NOT NULL,
+  PRIMARY KEY(credential_ref, envelope_digest)
+);
 """
+
+# Milestone 2C: the credentials table enforces COV-ENV-15 rule 1 at
+# the schema level — a credential_ref permanently identifies exactly
+# one COVCRED1 block (primary key) and a credential digest names
+# exactly one credential (unique) — and the issuance_intents table
+# enforces the COV-ENV-17 uniqueness key (credential_ref,
+# envelope_digest) atomically: exactly one intent per key.
 
 DERIVED_TABLES = [
     "mandates", "nonces", "operations", "accounting",
     "authority_flags", "retired_instances", "overlays",
+    "credentials", "issuance_intents",
 ]
 
 
@@ -416,6 +452,44 @@ class Store:
         ).fetchone()
         return row[0] if row else None
 
+    def credential(self, credential_ref: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM credentials WHERE credential_ref=?",
+            (credential_ref,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def credential_by_digest(self, credential_digest: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM credentials WHERE credential_digest=?",
+            (credential_digest,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def active_credential_for(self, approver: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM credentials WHERE approver=? AND state='active'",
+            (approver,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def intent(self, credential_ref: str,
+               envelope_digest: str) -> dict | None:
+        row = self.conn.execute(
+            "SELECT * FROM issuance_intents"
+            " WHERE credential_ref=? AND envelope_digest=?",
+            (credential_ref, envelope_digest),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def open_intents_for(self, credential_ref: str) -> list[dict]:
+        rows = self.conn.execute(
+            "SELECT * FROM issuance_intents"
+            " WHERE credential_ref=? AND state='open'",
+            (credential_ref,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def outstanding_count(self) -> int:
         """Committed and not yet settled (DR-05 section 5.3:
         outstanding operations are counted at the commitment class)."""
@@ -448,6 +522,10 @@ class Store:
         if ev["decision"] != events.DECISION_GRANT or overlay_refused:
             if ev["class"] == "writer.recovery" and ev["decision"] == events.DECISION_RECORD:
                 self._apply_recovery_record(ev)
+            elif ev["class"] == "issuance.complete" \
+                    and ev["decision"] == events.DECISION_REFUSAL \
+                    and not overlay_refused:
+                self._apply_completion_refusal(ev)
             return
         cls = ev["class"]
         p = json.loads(ev["payload"].decode()) if ev["payload"] else {}
@@ -614,6 +692,144 @@ class Store:
             c.execute(
                 "INSERT OR REPLACE INTO retired_instances VALUES(?, ?, ?)",
                 (p["claimant_actor_digest"], p["claimant_instance"], seq),
+            )
+        elif cls == "credential.enroll":
+            blk = credentials.parse_block(p["block"])
+            sd = credentials.credential_state_digest(
+                p["credential_ref"], p["approver"], p["credential_digest"],
+                "active", seq, None)
+            c.execute(
+                "INSERT INTO credentials VALUES(?, ?, ?, ?, ?, 'active',"
+                " ?, NULL, ?, ?)",
+                (p["credential_ref"], p["approver"], p["credential_digest"],
+                 blk["public_key"], p["cred_class"], seq, sd, seq),
+            )
+        elif cls == "credential.supersede":
+            old = self.credential(p["predecessor_ref"])
+            sd_old = credentials.credential_state_digest(
+                old["credential_ref"], old["approver"],
+                old["credential_digest"], "superseded",
+                old["effective_from"], seq)
+            c.execute(
+                "UPDATE credentials SET state='superseded',"
+                " effective_until=?, state_digest=?, updated_seq=?"
+                " WHERE credential_ref=?",
+                (seq, sd_old, seq, old["credential_ref"]),
+            )
+            blk = credentials.parse_block(p["block"])
+            sd = credentials.credential_state_digest(
+                p["credential_ref"], p["approver"], p["credential_digest"],
+                "active", seq, None)
+            c.execute(
+                "INSERT INTO credentials VALUES(?, ?, ?, ?, ?, 'active',"
+                " ?, NULL, ?, ?)",
+                (p["credential_ref"], p["approver"], p["credential_digest"],
+                 blk["public_key"], p["cred_class"], seq, sd, seq),
+            )
+        elif cls in ("credential.revoke", "credential.emergency_revoke"):
+            cred = self.credential(p["credential_ref"])
+            sd = credentials.credential_state_digest(
+                cred["credential_ref"], cred["approver"],
+                cred["credential_digest"], "revoked",
+                cred["effective_from"], seq)
+            c.execute(
+                "UPDATE credentials SET state='revoked', effective_until=?,"
+                " state_digest=?, updated_seq=? WHERE credential_ref=?",
+                (seq, sd, seq, cred["credential_ref"]),
+            )
+            if cls == "credential.emergency_revoke":
+                # Closure package section 2, row 4: the compromise
+                # revocation and the T3 closure of every open intent
+                # naming the credential are one ordered authority
+                # effect — neither half lands without the other.
+                for row in self.open_intents_for(cred["credential_ref"]):
+                    sd_i = credentials.intent_state_digest(
+                        row["credential_ref"], row["envelope_digest"],
+                        "closed", "T3", row["issuance_ledger"],
+                        row["payload_hash"])
+                    c.execute(
+                        "UPDATE issuance_intents SET state='closed',"
+                        " closure_class='T3', state_digest=?"
+                        " WHERE credential_ref=? AND envelope_digest=?",
+                        (sd_i, row["credential_ref"],
+                         row["envelope_digest"]),
+                    )
+        elif cls == "issuance.preserve":
+            if self.intent(p["credential_ref"],
+                           p["envelope_digest"]) is None:
+                sd = credentials.intent_state_digest(
+                    p["credential_ref"], p["envelope_digest"], "open",
+                    None, p["issuance_ledger"], p["payload_hash"])
+                c.execute(
+                    "INSERT INTO issuance_intents VALUES(?, ?, ?, ?, ?,"
+                    " 'open', NULL, 0, NULL, NULL, ?, NULL, ?)",
+                    (p["credential_ref"], p["envelope_digest"],
+                     p["issuance_ledger"], p["payload_hash"],
+                     p["signature"], seq, sd),
+                )
+        elif cls == "issuance.complete":
+            row = self.intent(p["credential_ref"], p["envelope_digest"])
+            if row is not None and row["state"] == "open":
+                sd = credentials.intent_state_digest(
+                    row["credential_ref"], row["envelope_digest"],
+                    "registered", None, row["issuance_ledger"],
+                    row["payload_hash"])
+                c.execute(
+                    "UPDATE issuance_intents SET state='registered',"
+                    " registered_seq=?, state_digest=?"
+                    " WHERE credential_ref=? AND envelope_digest=?",
+                    (seq, sd, row["credential_ref"],
+                     row["envelope_digest"]),
+                )
+        elif cls == "issuance.close":
+            row = self.intent(p["credential_ref"], p["envelope_digest"])
+            if row is not None and row["state"] == "open":
+                sd = credentials.intent_state_digest(
+                    row["credential_ref"], row["envelope_digest"],
+                    "closed", "T3", row["issuance_ledger"],
+                    row["payload_hash"])
+                c.execute(
+                    "UPDATE issuance_intents SET state='closed',"
+                    " closure_class='T3', state_digest=?"
+                    " WHERE credential_ref=? AND envelope_digest=?",
+                    (sd, row["credential_ref"], row["envelope_digest"]),
+                )
+
+    def _apply_completion_refusal(self, ev: dict) -> None:
+        """A completion refusal's derived effect (COV-ENV-17 as
+        amended): an attempt refusal is recorded against the request
+        (attempt count, ledger and reason of the attempt; the intent
+        itself is unchanged and stays open — its state digest covers
+        lifecycle state, not attempt bookkeeping, so a conforming
+        retry binds the same predecessor); a terminal determination
+        (T1 INTENT_INTEGRITY, T2 INTENT_VOID) closes the intent
+        permanently under its class. No other refusal reason touches
+        the intent."""
+        p = json.loads(ev["payload"].decode()) if ev["payload"] else {}
+        reason = ev["reason"]
+        row = self.intent(p.get("credential_ref", ""),
+                          p.get("envelope_digest", ""))
+        if row is None or row["state"] != "open":
+            return
+        if reason in ("EVIDENCE_MISMATCH", "SIGNATURE_INVALID"):
+            self.conn.execute(
+                "UPDATE issuance_intents SET attempts=attempts+1,"
+                " last_attempt_seq=?, last_attempt_reason=?"
+                " WHERE credential_ref=? AND envelope_digest=?",
+                (ev["seq"], reason, row["credential_ref"],
+                 row["envelope_digest"]),
+            )
+        elif reason in ("INTENT_INTEGRITY", "INTENT_VOID"):
+            closure = "T1" if reason == "INTENT_INTEGRITY" else "T2"
+            sd = credentials.intent_state_digest(
+                row["credential_ref"], row["envelope_digest"], "closed",
+                closure, row["issuance_ledger"], row["payload_hash"])
+            self.conn.execute(
+                "UPDATE issuance_intents SET state='closed',"
+                " closure_class=?, state_digest=?"
+                " WHERE credential_ref=? AND envelope_digest=?",
+                (closure, sd, row["credential_ref"],
+                 row["envelope_digest"]),
             )
 
     def _apply_recovery_record(self, ev: dict) -> None:

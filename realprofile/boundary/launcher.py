@@ -64,6 +64,7 @@ ROLE_STATE_SUBDIR = {
     "anchor-keeper": "anchor",
     "floor-keeper": "floor",
     "writer": "store",
+    "custody": "custody",
     "probe": "signer",
     "echo": "verifier",
 }

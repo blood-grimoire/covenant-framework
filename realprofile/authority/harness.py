@@ -8,6 +8,10 @@ bootstrap surfaces: no approval is fabricated, no genesis is created
 outside the scratch state directories this module makes, and the
 record says so.
 
+Milestone 2C adds the enrollment actor kind and the laboratory
+custody component (spawn_custody / custody_op) on its own scratch
+surface under the custody identity.
+
 The actors are Ed25519 keypairs generated per stack; their seeds
 never leave this process. The registry file the writer loads is
 written into the writer's scratch state directory by this harness,
@@ -30,6 +34,7 @@ from realprofile.trustroots import ed25519, manifest as manifest_mod
 ACTOR_KINDS = {
     "operator": "operator",
     "emergency": "emergency",
+    "enrollment": "enrollment",
     "boundary": "boundary",
     "approver": "approver",
     "claimant-a": "claimant",
@@ -86,9 +91,11 @@ class Stack:
         self.anchor_state = _scratch_dir(root, "anchor", "anchor")
         self.floor_state = _scratch_dir(root, "floor", "operator")
         self.store_state = _scratch_dir(root, "store", "writer")
+        self.custody_state = _scratch_dir(root, "custody", "custody")
         self.floor = None
         self.anchor = None
         self.writer = None
+        self.custody = None
         self.generation = 0
         self.manifest_digest = ""
         self.anchor_pub = ""
@@ -198,6 +205,27 @@ class Stack:
             if comp is not None:
                 _shutdown(comp)
         self.writer = self.anchor = self.floor = None
+        self.stop_custody()
+
+    # -- custody (milestone 2C) ------------------------------------------
+    def spawn_custody(self) -> dict:
+        """Start the laboratory custody component on this stack's
+        scratch custody surface and return its status."""
+        if self.custody is not None:
+            return self.custody.request({"op": "status"})
+        self.custody = self.launcher.spawn(
+            "custody", state_root_override=self.custody_state)
+        return self.custody.request({"op": "status"})
+
+    def stop_custody(self) -> None:
+        if self.custody is not None:
+            _shutdown(self.custody)
+            self.custody = None
+
+    def custody_op(self, msg: dict) -> dict:
+        if self.custody is None:
+            self.spawn_custody()
+        return self.custody.request(msg)
 
     # -- requests ---------------------------------------------------------
     def build(self, actor_name: str, cls: str, payload_obj, *,

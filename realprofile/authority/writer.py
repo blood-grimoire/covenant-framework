@@ -1,10 +1,19 @@
-"""The authority writer (milestone 2B).
+"""The authority writer (milestones 2B-2C).
 
 One process under the covenant-writer identity, launched through the
 2A launcher, holding the authority store and speaking to the anchor
 keeper over a launcher pipe. Exercised in this milestone on INERT
 ACTION TOKENS only: the classes below authorize harness actions
 inside the test boundary; no signing capability exists here.
+
+Milestone 2C adds the credential and issuance classes to the same
+order (no parallel order): the COV-ENV-15 credential lifecycle
+under the enrollment and emergency authorities (COV-ATH-04/05),
+and the COV-ENV-17 issuance state machine as amended, including
+the closure package section 2 four-row revocation mapping. The
+writer holds no credential keys: enrollment proofs and issuance
+signatures are verified against the recorded COVCRED1 public keys,
+and the keys themselves live only in custody.
 
 The writer is the only process that opens the store (DR2-F03: every
 other consumer reads through the writer's bounded authenticated read
@@ -40,6 +49,7 @@ import hashlib
 import json
 import os
 
+from realprofile.authority import credentials as credm
 from realprofile.authority import events as evt
 from realprofile.authority import requests as reqm
 from realprofile.authority.store import Store, StoreRefusal, schema_digest
@@ -53,6 +63,13 @@ from realprofile.trustroots.manifest import COVREV1_ENTRY_DIGEST
 RELEASE_RECORD_DIGEST = (
     "20b6e9ac585d78a3509a8ddaea46a5a7397204668366ca34d003d70923f26625"
 )
+
+# The milestone this writer build opens through. Classes whose
+# registry milestone is later refuse CLASS_DEFERRED; earlier
+# milestones' classes stay open (the 2B battery runs against this
+# same writer).
+MILESTONE_ORDER = {"2A": 0, "2B": 1, "2C": 2, "2D": 3, "2E": 4, "2F": 5}
+WRITER_MILESTONE = "2C"
 
 # The inert configuration identity (the COVCFG1 analogue for this
 # milestone): gate.production binds it, and a substitution refuses
@@ -119,6 +136,7 @@ class Writer:
         self.kill_class = cfg.get("kill_class") or None
         self.refusal: str | None = None
         self.mode = "refused"
+        self._eval_notes: dict = {}
         self.generation = 0
         self.store: Store | None = None
         self.registry: reqm.ActorRegistry | None = None
@@ -209,7 +227,7 @@ class Writer:
                 "covrev1_entry_digest": COVREV1_ENTRY_DIGEST,
                 "stage2_release_record_digest": RELEASE_RECORD_DIGEST,
                 "schema_digest": schema_digest(),
-                "writer_profile": "authority-writer-2B",
+                "writer_profile": "authority-writer-2C",
             }
             try:
                 self.store = Store.create(db_path, genesis_payload)
@@ -383,13 +401,15 @@ class Writer:
         (decision, refusal reason). The writer evaluates every final
         check itself, against its own authenticated records."""
         st = self.store
+        self._eval_notes = {}
         cls = req["class"]
         if cls in evt.WITHDRAWN_CLASSES:
             return evt.DECISION_REFUSAL, "CLASS_WITHDRAWN"
         entry = evt.CLASS_REGISTRY.get(cls)
         if entry is None:
             return evt.DECISION_REFUSAL, "UNKNOWN_CLASS"
-        if entry["milestone"] != "2B":
+        if MILESTONE_ORDER[entry["milestone"]] > MILESTONE_ORDER[
+                WRITER_MILESTONE]:
             return evt.DECISION_REFUSAL, "CLASS_DEFERRED"
         if actor["kind"] not in entry["actors"]:
             return evt.DECISION_REFUSAL, "WRONG_CLASS"
@@ -441,14 +461,37 @@ class Writer:
                 _, head_chain = st.head()
                 if req["expected_predecessor"].hex() != head_chain:
                     return evt.DECISION_REFUSAL, "STALE"
+            elif cls in ("credential.enroll", "issuance.preserve"):
+                if req["expected_predecessor"] != reqm.ZERO32:
+                    return evt.DECISION_REFUSAL, "STALE"
+            elif cls == "credential.supersede":
+                cred = st.credential(p.get("predecessor_ref", ""))
+                if cred is not None and req["expected_predecessor"].hex() \
+                        != cred["state_digest"]:
+                    return evt.DECISION_REFUSAL, "STALE"
+            elif cls in ("credential.revoke",
+                         "credential.emergency_revoke"):
+                cred = st.credential(p.get("credential_ref", ""))
+                if cred is not None and req["expected_predecessor"].hex() \
+                        != cred["state_digest"]:
+                    return evt.DECISION_REFUSAL, "STALE"
+            elif cls in ("issuance.complete", "issuance.close"):
+                intent = st.intent(p.get("credential_ref", ""),
+                                   p.get("envelope_digest", ""))
+                if intent is not None and \
+                        req["expected_predecessor"].hex() \
+                        != intent["state_digest"]:
+                    return evt.DECISION_REFUSAL, "STALE"
 
-        return self._evaluate_class(cls, p, req, actor_name, actor)
+        return self._evaluate_class(cls, p, req, actor_name, actor,
+                                    reconcile)
 
     def _op(self, p: dict):
         return self.store.operation(p.get("operation", ""))
 
     def _evaluate_class(self, cls: str, p: dict, req: dict,
-                        actor_name: str, actor: dict) -> tuple[int, str]:
+                        actor_name: str, actor: dict,
+                        reconcile: bool = False) -> tuple[int, str]:
         st = self.store
         G, R = evt.DECISION_GRANT, evt.DECISION_REFUSAL
         if cls == "mandate.grant":
@@ -666,7 +709,201 @@ class Writer:
             if self.mode != "suspended":
                 return R, "STATE_CONFLICT"
             return G, ""
+        if cls == "credential.enroll":
+            decision, reason, _blk = self._check_enrollment(
+                p, req, reconcile)
+            if decision == R:
+                return decision, reason
+            if st.active_credential_for(p["approver"]) is not None:
+                return R, "INTERVAL_CONFLICT"
+            return G, ""
+        if cls == "credential.supersede":
+            old = st.credential(p.get("predecessor_ref", ""))
+            if old is None:
+                return R, "CREDENTIAL_NOT_FOUND"
+            if req["object_digest"] != reqm.object_digest_for(
+                    old["credential_ref"]):
+                return R, "PAYLOAD_INVALID"
+            if old["state"] != "active":
+                return R, "CREDENTIAL_TERMINAL"
+            if p.get("approver") != old["approver"]:
+                return R, "PAYLOAD_INVALID"
+            decision, reason, _blk = self._check_enrollment(
+                p, req, reconcile)
+            if decision == R:
+                return decision, reason
+            return G, ""
+        if cls == "credential.revoke":
+            return self._check_revocable(p, req)
+        if cls == "credential.emergency_revoke":
+            if p.get("basis") != "compromise":
+                return R, "PAYLOAD_INVALID"
+            return self._check_revocable(p, req)
+        if cls == "issuance.preserve":
+            ref = p.get("credential_ref", "")
+            env = p.get("envelope_digest", "")
+            if req["object_digest"] != reqm.object_digest_for(
+                    credm.intent_object_name(ref, env)):
+                return R, "PAYLOAD_INVALID"
+            if st.credential(ref) is None:
+                return R, "CREDENTIAL_NOT_FOUND"
+            ledger = p.get("issuance_ledger")
+            if not isinstance(ledger, int) or ledger < 0 \
+                    or ledger > st.head()[0]:
+                return R, "PAYLOAD_INVALID"
+            if not credm.HEX64_RE.match(p.get("payload_hash") or "") \
+                    or not credm.HEX128_RE.match(p.get("signature") or ""):
+                return R, "PAYLOAD_INVALID"
+            existing = st.intent(ref, env)
+            if existing is not None:
+                if (existing["issuance_ledger"] == ledger
+                        and existing["payload_hash"] == p["payload_hash"]
+                        and existing["signature"] == p["signature"]):
+                    self._eval_notes = {
+                        "already_preserved": True,
+                        "preserved_seq": existing["preserved_seq"],
+                    }
+                    return G, ""
+                return R, "INTENT_EXISTS"
+            return G, ""
+        if cls == "issuance.complete":
+            return self._evaluate_completion(p, req)
+        if cls == "issuance.close":
+            ref = p.get("credential_ref", "")
+            env = p.get("envelope_digest", "")
+            if req["object_digest"] != reqm.object_digest_for(
+                    credm.intent_object_name(ref, env)):
+                return R, "PAYLOAD_INVALID"
+            intent = st.intent(ref, env)
+            if intent is None:
+                return R, "INTENT_NOT_FOUND"
+            if intent["state"] == "closed":
+                return R, "INTENT_CLOSED"
+            if intent["state"] == "registered":
+                return R, "STATE_CONFLICT"
+            return G, ""
         return R, "UNKNOWN_CLASS"
+
+    def _check_enrollment(self, p: dict, req: dict,
+                          reconcile: bool) -> tuple[int, str, dict | None]:
+        """The shared enrollment evaluation (COV-ENV-15 rules 1-3,
+        COV-ATH-05 rule 1): strict COVCRED1 block, digest agreement,
+        the COV-ENV-11 registration key checks as amended, permanent
+        reference binding, the enrollment ledger naming this event's
+        own position (an intake binding — not re-checked on
+        reconciliation, per the 2B record section 5 item 8), and
+        the rule 2(b) proof of possession under the proposed key.
+        Used by credential.enroll and, for the successor,
+        credential.supersede."""
+        st = self.store
+        G, R = evt.DECISION_GRANT, evt.DECISION_REFUSAL
+        try:
+            blk = credm.parse_block(p.get("block", ""))
+        except ValueError:
+            return R, "PAYLOAD_INVALID", None
+        if (p.get("approver") != blk["approver"]
+                or p.get("credential_ref") != blk["credential_ref"]
+                or p.get("credential_digest")
+                != credm.block_digest(p["block"])):
+            return R, "PAYLOAD_INVALID", None
+        if p.get("cred_class") not in credm.CRED_CLASSES:
+            # No operational class exists in the laboratory; any
+            # other class name is not a payload this writer accepts.
+            return R, "PAYLOAD_INVALID", None
+        bad = credm.validate_public_key(bytes.fromhex(blk["public_key"]))
+        if bad:
+            return R, bad, None
+        existing = st.credential(blk["credential_ref"])
+        if existing is not None:
+            if existing["credential_digest"] == p["credential_digest"]:
+                return R, "STATE_CONFLICT", None
+            return R, "CREDENTIAL_REF_BOUND", None
+        if st.credential_by_digest(p["credential_digest"]) is not None:
+            return R, "STATE_CONFLICT", None
+        if not reconcile and p.get("enrollment_ledger") != st.head()[0] + 1:
+            return R, "LEDGER_MISMATCH", None
+        try:
+            sig = bytes.fromhex(p.get("possession") or "")
+        except ValueError:
+            return R, "POSSESSION_UNPROVEN", None
+        payload = credm.enrollment_payload(
+            blk["credential_ref"], p["credential_digest"],
+            p.get("enrollment_ledger"))
+        if not ed25519.verify(bytes.fromhex(blk["public_key"]),
+                              payload, sig):
+            return R, "POSSESSION_UNPROVEN", None
+        return G, "", blk
+
+    def _check_revocable(self, p: dict, req: dict) -> tuple[int, str]:
+        st = self.store
+        G, R = evt.DECISION_GRANT, evt.DECISION_REFUSAL
+        cred = st.credential(p.get("credential_ref", ""))
+        if cred is None:
+            return R, "CREDENTIAL_NOT_FOUND"
+        if req["object_digest"] != reqm.object_digest_for(
+                cred["credential_ref"]):
+            return R, "PAYLOAD_INVALID"
+        if cred["state"] != "active":
+            return R, "CREDENTIAL_TERMINAL"
+        return G, ""
+
+    def _evaluate_completion(self, p: dict, req: dict) -> tuple[int, str]:
+        """COV-ENV-17 as amended, evaluated against the writer's own
+        records: uniqueness under (credential_ref, envelope_digest),
+        idempotent re-completion, the T1/T2 writer determinations,
+        attempt refusals, and — on registration — the decision-time
+        currency fact of COV-ENV-17(4)(f) carried in the response:
+        a completion registers the issuance as preserved evidence
+        whether or not the credential is of record at decision;
+        the fact names which, and evidence naming a credential not
+        of record at decision authorizes nothing."""
+        st = self.store
+        G, R = evt.DECISION_GRANT, evt.DECISION_REFUSAL
+        ref = p.get("credential_ref", "")
+        env = p.get("envelope_digest", "")
+        if req["object_digest"] != reqm.object_digest_for(
+                credm.intent_object_name(ref, env)):
+            return R, "PAYLOAD_INVALID"
+        intent = st.intent(ref, env)
+        if intent is None:
+            return R, "INTENT_NOT_FOUND"
+        try:
+            presented_payload = bytes.fromhex(p.get("payload") or "")
+            presented_sig = bytes.fromhex(p.get("signature") or "")
+        except ValueError:
+            return R, "PAYLOAD_INVALID"
+        if intent["state"] == "closed":
+            return R, "INTENT_CLOSED"
+        if intent["state"] == "registered":
+            if (hashlib.sha256(presented_payload).hexdigest()
+                    == intent["payload_hash"]
+                    and presented_sig.hex() == intent["signature"]):
+                self._eval_notes = {
+                    "already_registered": True,
+                    "registered_seq": intent["registered_seq"],
+                }
+                return G, ""
+            return R, "ISSUANCE_REGISTERED"
+        preserve_ev = st.get_event(intent["preserved_seq"])
+        preserve_payload = None
+        if preserve_ev is not None:
+            try:
+                preserve_payload = json.loads(
+                    preserve_ev["payload"].decode())
+            except Exception:
+                preserve_payload = None
+        cred = st.credential(ref)
+        kind, reason = credm.assess_completion(
+            intent, cred, preserve_payload, presented_payload,
+            presented_sig)
+        if kind == "register":
+            self._eval_notes = {
+                "issuance_registered": True,
+                "credential_of_record_at_decision":
+                    credm.credential_of_record_at(cred, st.head()[0] + 1),
+            }
+            return G, ""
+        return R, reason
 
     def _is_claimant(self, op: dict, req: dict, actor: dict) -> bool:
         """The standing claimant for an operation: the gate.claim
@@ -862,6 +1099,9 @@ class Writer:
                         else "refused",
             "reason": reason, "event_seq": seq,
         }
+        # Evaluation notes (2C: issuance outcomes carry the
+        # decision-time currency fact and idempotence markers).
+        response.update(self._eval_notes)
         st.conn.execute("BEGIN IMMEDIATE")
         try:
             chain_hex = self._insert_event(
@@ -1237,6 +1477,30 @@ class Writer:
                 return {**base, "record": None, "position": None}
             ev = st.get_event(row["updated_seq"])
             return {**base, "record": row, "position": row["updated_seq"],
+                    "anchor_record": covering(ev)}
+        if kind == "credential":
+            row = st.credential(str(msg["key"]))
+            if row is None:
+                return {**base, "record": None, "position": None}
+            ev = st.get_event(row["updated_seq"])
+            record = dict(row)
+            # Decision-time currency, answered from the writer's
+            # current authenticated record (COV-ENV-17(4)(f)): a
+            # credential is of record now exactly when its interval
+            # is open at the current head.
+            record["of_record_now"] = credm.credential_of_record_at(
+                row, head_seq)
+            return {**base, "record": record,
+                    "position": row["updated_seq"],
+                    "anchor_record": covering(ev)}
+        if kind == "issuance":
+            ref, _, env = str(msg["key"]).partition("|")
+            row = st.intent(ref, env)
+            if row is None:
+                return {**base, "record": None, "position": None}
+            pos = row["registered_seq"] or row["preserved_seq"]
+            ev = st.get_event(pos)
+            return {**base, "record": row, "position": pos,
                     "anchor_record": covering(ev)}
         if kind == "head":
             return {**base, "record": {"head_seq": head_seq,

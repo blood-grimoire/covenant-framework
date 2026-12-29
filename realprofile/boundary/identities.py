@@ -47,8 +47,9 @@ IDENTITIES = {
     ),
     "custody": (
         "covenant-custody",
-        "Custody identity for signer key material (milestone 2E). State "
-        "directory exists; no 2A component runs under it.",
+        "Custody identity. From milestone 2C the laboratory credential "
+        "custody component runs under it, holding laboratory credential "
+        "keys only; signer key material remains milestone 2E.",
     ),
     "signer": (
         "covenant-signer",
@@ -67,6 +68,7 @@ ROLE_IDENTITY = {
     "anchor-keeper": "anchor",
     "floor-keeper": "operator",
     "writer": "writer",
+    "custody": "custody",
     "probe": "signer",
     "echo": "verifier",  # harness test role only; not a candidate component
 }
