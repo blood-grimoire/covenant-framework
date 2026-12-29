@@ -6,6 +6,22 @@ state directories (mode 0700, owned by the identity alone). Run as root by
 the operator. Creates no key material and no candidate state content.
 
 Usage: python3 -m realprofile.boundary.provision_lab [--check]
+
+STATE-ROOT REQUIREMENT (remediation round, 2026-12-29 — recorded
+after the loss of the original Stage 2 genesis state): any future
+candidate bootstrap/genesis state MUST be provisioned under the
+persistent home volume (~/ or a path on it), never under /var/lib
+or any other ephemeral root-overlay path. The original Stage 2
+laboratory tree lived under /var/lib/covenant-lab on a VM whose
+root overlay did not persist; the anchor log, floor log and
+continuity record originals were lost with it, and only the filed
+genesis record (book d59f170) survives as evidence. A state root
+that does not persist makes the as-found genesis examination
+(Q3-D) impossible for the next qualification environment. When
+this provisioning is next run for a candidate, LAB_ROOT in
+identities.py must first be moved onto the persistent home volume
+and the move recorded; do not provision a new candidate's state
+under an ephemeral path.
 """
 
 from __future__ import annotations

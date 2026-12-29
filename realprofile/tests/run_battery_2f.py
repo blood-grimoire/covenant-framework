@@ -101,11 +101,29 @@ from realprofile.trustroots import records as trust_records
 RESULTS: list[tuple[str, str, str]] = []
 
 REPO_ROOT = cm.REPO_ROOT
-FILED_MANIFEST = os.path.join(REPO_ROOT, "CANDIDATE-MANIFEST-2F.json")
+# Remediation round: the filed candidate manifest for THIS
+# candidate is the remediation manifest. The historical 2F
+# manifest (CANDIDATE-MANIFEST-2F.json) remains filed, untouched,
+# as the Stage 2 candidate's record.
+FILED_MANIFEST = os.path.join(
+    REPO_ROOT, "CANDIDATE-MANIFEST-REMEDIATION-1.json")
 BOOTSTRAP_SURFACE = (
     "/var/lib/covenant-lab/covenant-operator/bootstrap")
-ESTABLISHED_RUN = json.load(open(os.path.join(
-    BOOTSTRAP_SURFACE, "anchor-identity.json")))
+try:
+    ESTABLISHED_RUN = json.load(open(os.path.join(
+        BOOTSTRAP_SURFACE, "anchor-identity.json")))
+except OSError:
+    # The original laboratory surfaces were lost with the VM's
+    # ephemeral root overlay (recorded in the remediation round;
+    # nothing was regenerated). The established run binding
+    # survives in the filed candidate manifest itself and in the
+    # filed genesis record (book d59f170); the battery takes the
+    # binding from the filed manifest and says so.
+    print("[NOTE] established bootstrap surface absent (original "
+          "lab state lost); run binding taken from the filed "
+          "candidate manifest")
+    ESTABLISHED_RUN = json.load(open(
+        os.path.join(REPO_ROOT, "CANDIDATE-MANIFEST-2F.json")))["run"]
 
 
 def check(name: str, ok: bool, detail: str = "") -> None:

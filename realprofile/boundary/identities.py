@@ -16,6 +16,15 @@ from __future__ import annotations
 
 import os
 
+# STATE-ROOT REQUIREMENT (remediation round, 2026-12-29): a future
+# candidate's bootstrap/genesis state MUST live under the
+# persistent home volume (~/ or a path on it), never /var/lib or
+# any ephemeral root-overlay path — the original Stage 2 genesis
+# state under this path was lost when the VM's root overlay did
+# not persist (see provision_lab.py). This constant is retained
+# unchanged for the historical candidate's reproducibility; move
+# it onto the home volume, and record the move, before any future
+# candidate provisioning.
 LAB_ROOT = "/var/lib/covenant-lab"
 
 # role name -> (unix user, purpose)
