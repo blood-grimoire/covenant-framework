@@ -562,14 +562,19 @@ class Writer:
 
     def _linked_evaluation(self, op: dict):
         """The granted policy.evaluate event linked to an operation,
-        if any: the evaluation whose approval body's nonce derives
-        this operation's identity under the operation's lineage.
+        if any: the latest granted evaluation for the operation's
+        lineage whose approval body's amount is exactly the
+        operation's standing reservation — the approval the
+        reservation was made under (in this profile the pipeline
+        ceiling is one, so lineage + exact amount identifies the
+        linked evaluation in the writer's own order).
         Returns (event, envelope, disposition_response) or None.
         Used by the commitment decision (Q3-F04/F06 remediation) to
         re-establish current eligibility and the codec binding from
         the writer's own authenticated records — never from caller
         assertions."""
         st = self.store
+        found = None
         for ev in st.all_events():
             if ev["class"] != "policy.evaluate" \
                     or ev["decision"] != evt.DECISION_GRANT:
@@ -579,15 +584,13 @@ class Writer:
                 envelope = env_mod.parse_body(ep.get("body", ""))
             except Exception:
                 continue
-            cand = hashlib.sha256(
-                b"COVOP1" + op["lineage"].encode()
-                + bytes.fromhex(envelope.fields["nonce"])).hexdigest()
-            if cand != op["operation_id"]:
+            if ep.get("lineage") != op["lineage"] \
+                    or envelope.amount_int != op["reserved"]:
                 continue
             disp = st.disposition(ev["replay_actor"],
                                   ev["replay_identity"])
-            return ev, envelope, disp
-        return None
+            found = (ev, envelope, disp)
+        return found
 
     def _evaluate_class(self, cls: str, p: dict, req: dict,
                         actor_name: str, actor: dict,
