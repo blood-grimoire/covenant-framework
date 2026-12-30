@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..",
 
 from realprofile.authority import events as evt
 from realprofile.authority import requests as reqm
-from realprofile.authority.harness import Stack
+from realprofile.authority.harness import HARNESS_TIP, Stack
 from realprofile.authority.writer import (
     INERT_CONFIG_DIGEST, RELEASE_RECORD_DIGEST,
     expected_commitment_digest,
@@ -80,6 +80,14 @@ def refused(resp, reason: str) -> bool:
 
 def new_stack(launcher, **kw) -> Stack:
     root = tempfile.mkdtemp(prefix="cov2b-battery-")
+    # Round 2 (Q3-R01): stacks carry the harness authoritative tip
+    # by default — the corrected commitment contract checks
+    # approval expiry against it, and the harness approval chain
+    # evaluates under it. A battery-supplied writer_cfg (kill
+    # points) keeps its own values; the tip is only defaulted.
+    cfg = dict(kw.get("writer_cfg") or {})
+    cfg.setdefault("harness_tip", HARNESS_TIP)
+    kw["writer_cfg"] = cfg
     return Stack(launcher, root, **kw)
 
 
@@ -578,13 +586,19 @@ def w6_stop_boundary(launcher) -> None:
 
 # ---------------------------------------------------------------- W7
 def _commit_env(stack: Stack, op: str) -> dict:
+    # Q3-R01: the approval chain is bound before the commitment
+    # envelope is built — the envelope names the bound envelope
+    # digest, as the corrected commitment contract requires.
+    if op not in stack._bound_ops:
+        stack.bind_approval(op)
     read = stack.read("mandate", "L1")
     amount = stack.read("operation", op)["record"]["reserved"]
     digest = expected_commitment_digest(
         op, amount, read["record"]["state_digest"])
     return stack.build(
         "boundary", "commitment.record",
-        {"operation": op, "amount": amount, "commitment_digest": digest},
+        {"operation": op, "amount": amount, "commitment_digest": digest,
+         "envelope_digest": stack._bound_envelopes[op]},
         object_digest=bytes.fromhex(op))
 
 
@@ -831,11 +845,18 @@ def w9_atomicity_classes(launcher) -> None:
     try:
         op = stack.open_operation("L1", cap=1000, amount=400,
                                   nonce="a7" * 16)
-        head_before = stack.status()["head_seq"]
         env = _commit_env(stack, op)
+        # Round 2 (Q3-R01): _commit_env binds the approval chain
+        # first (its events land, anchored); the head is read AFTER
+        # the envelope is built — the killed commitment itself must
+        # land nothing beyond this point.
+        head_before = stack.status()["head_seq"]
         resp = stack.writer.request(env)
         outcome = stack.writer.attest_exit()["outcome"]
-        status = stack.respawn_writer()
+        # The respawn restores the profile's authoritative tip (the
+        # corrected commitment contract checks expiry against it);
+        # the kill configuration is spent.
+        status = stack.respawn_writer(harness_tip=HARNESS_TIP)
         row = stack.read("operation", op)["record"]
         check("W9 T10 kill before commit: commitment + consumption "
               "+ accounting land together or not at all — here, not "

@@ -233,7 +233,9 @@ def setup_flow(stack: Stack, op_nonce: str, *,
     assert "refused" not in begin, f"tool begin: {begin}"
     display = stack.tool_op({"op": "display", "session": session})
     eval_payload = {
-        "lineage": fx.LINEAGE, "operation": f"op-{session}",
+        # Round 2 (Q3-R01): the evaluation names the operation it
+        # approves — the binding is created under this identity.
+        "lineage": fx.LINEAGE, "operation": op,
         "policy_digest": fx.P_EX_3_DIGEST, "body": body_text,
         "r1": r1_hex, "tx_facts": rep_resp["facts"],
         "observation": {"ledger": fx.DECISION_TIP,
@@ -285,8 +287,14 @@ def setup_flow(stack: Stack, op_nonce: str, *,
         resp = stack.op_request(
             "boundary", "commitment.record",
             {"operation": op, "amount": amount,
-             "commitment_digest": digest}, op)
+             "commitment_digest": digest,
+             "envelope_digest": env_digest}, op)
         assert granted(resp), f"commitment record: {resp}"
+    # The fixture chain is this operation's binding; the harness
+    # must not bind a second one at commit time. The envelope
+    # digest is recorded so a later commit_operation names it.
+    stack._fx_bound.add(op)
+    stack._bound_envelopes[op] = env_digest
     return op
 
 

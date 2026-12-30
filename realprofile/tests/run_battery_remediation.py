@@ -50,7 +50,7 @@ import sys
 import tempfile
 
 from realprofile.authority import events as evt
-from realprofile.authority.harness import Stack
+from realprofile.authority.harness import HARNESS_TIP, Stack
 from realprofile.authority.writer import INERT_CONFIG_DIGEST
 from realprofile.boundary.launcher import Launcher
 from realprofile.core import policy as policy_mod
@@ -76,6 +76,13 @@ def not_run(name: str, detail: str = "") -> None:
 
 def new_stack(launcher, **kw) -> Stack:
     root = tempfile.mkdtemp(prefix="cov-remediation-")
+    # Round 2 (Q3-R01): plain stacks carry the harness
+    # authoritative tip by default, as the signer stacks already
+    # do — the corrected commitment contract checks approval
+    # expiry against it. A supplied writer_cfg keeps its values.
+    cfg = dict(kw.get("writer_cfg") or {})
+    cfg.setdefault("harness_tip", HARNESS_TIP)
+    kw["writer_cfg"] = cfg
     return Stack(launcher, root, **kw)
 
 
@@ -188,6 +195,7 @@ def r2_f02(launcher) -> None:
         op = stack.open_operation("L1", cap=1000, amount=400,
                                   nonce="b1" * 16)
         envelopes = {}
+        env_digest = stack.bind_approval(op)
         from realprofile.authority.writer import (
             expected_commitment_digest)
         envelopes["commitment.record"] = stack.build(
@@ -195,7 +203,8 @@ def r2_f02(launcher) -> None:
             {"operation": op, "amount": 400,
              "commitment_digest": expected_commitment_digest(
                  op, 400, stack.read("mandate", "L1")
-                 ["record"]["state_digest"])},
+                 ["record"]["state_digest"]),
+             "envelope_digest": env_digest},
             object_digest=bytes.fromhex(op))
         first = stack.writer.request(envelopes["commitment.record"])
         assert granted(first), f"commit: {first}"
@@ -553,7 +562,7 @@ def r6_f06(launcher) -> None:
         # form (HEX64) at this class; the display ceremony itself
         # is the approval tool's, exercised in setup_flow above.
         payload = {
-            "lineage": fx.LINEAGE, "operation": "op-rem",
+            "lineage": fx.LINEAGE, "operation": op,
             "policy_digest": fx.P_EX_3_DIGEST,
             "body": fx.ENVELOPE_BODY_TEXT, "r1": fx.R1_HEX,
             "tx_facts": facts,

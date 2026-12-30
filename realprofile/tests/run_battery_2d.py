@@ -1180,7 +1180,11 @@ def run_tool_flow(stack: Stack, session: str, amount: int,
     out["display"] = stack.tool_op({"op": "display",
                                     "session": session})
     eval_payload = {
-        "lineage": "mandate-1", "operation": f"op-{session}",
+        # Round 2 (Q3-R01): the evaluation names the operation it
+        # approves — the operation the flow's own nonce creates
+        # (D8 registers this nonce after the tool flow).
+        "lineage": "mandate-1",
+        "operation": stack.operation_id("mandate-1", fields["nonce"]),
         "policy_digest": P_EX_1_DIGEST, "body": body.decode(),
         "r1": r1_hex, "tx_facts": rep["facts"],
         "observation": {"ledger": TIP, "tip": TIP,
@@ -1381,7 +1385,10 @@ def d7_policy_writer(launcher):
         body2_fields["nonce"] = "ef" * 16
         body2 = env_mod.build_body(body2_fields)
         base_payload = {
-            "lineage": "mandate-1", "operation": "op-t15",
+            # Round 2 (Q3-R01): the evaluation names the operation
+            # the body's nonce identifies.
+            "lineage": "mandate-1",
+            "operation": stack.operation_id("mandate-1", "ef" * 16),
             "policy_digest": pol2.digest, "body": body2.decode(),
             "r1": r1_hex, "tx_facts": rep["facts"],
             "display_digest": "cd" * 32}
@@ -1505,7 +1512,8 @@ def d8_end_to_end(launcher):
         r3 = stack.op_request(
             "boundary", "commitment.record",
             {"operation": op1, "amount": 1500000,
-             "commitment_digest": digest}, op1)
+             "commitment_digest": digest,
+             "envelope_digest": f1["decide"]["envelope_digest"]}, op1)
         check("D8.8 section 16.4 assertion 1: the approved "
               "operation completes through the commitment "
               "boundary (nonce, reserve, commitment all granted)",
