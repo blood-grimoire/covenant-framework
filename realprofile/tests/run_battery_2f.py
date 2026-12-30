@@ -106,7 +106,7 @@ REPO_ROOT = cm.REPO_ROOT
 # manifest (CANDIDATE-MANIFEST-2F.json) remains filed, untouched,
 # as the Stage 2 candidate's record.
 FILED_MANIFEST = os.path.join(
-    REPO_ROOT, "CANDIDATE-MANIFEST-REMEDIATION-1.json")
+    REPO_ROOT, "CANDIDATE-MANIFEST-REMEDIATION-3.json")
 BOOTSTRAP_SURFACE = (
     "/var/lib/covenant-lab/covenant-operator/bootstrap")
 try:
