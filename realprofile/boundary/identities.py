@@ -34,7 +34,21 @@ import os
 # identities can reach their mode-0700 state directories beneath
 # it. The move is recorded in the Grimoire book at
 # strategy/COVENANT-REMEDIATION1-BOOTSTRAP-STEPS123-RECORD-2026-12-29.md.
-LAB_ROOT = "/home/hatch/covenant-lab"
+#
+# MOVE RECORDED (2026-12-29, fresh-run candidate): LAB_ROOT moved
+# from /home/hatch/covenant-lab to /home/hatch/covenant-lab-r3.
+# The REMEDIATION-3 candidate (6f1a920, manifest b6e7f7e0) was
+# approved by Mike ("gl on 3", 2026-12-29 19:37 PT) but its
+# bootstrap has no per-candidate state area: executing it against
+# the standing root would have appended a second genesis to the
+# standing chain and replaced the standing continuity record
+# (determination filed in the Grimoire book at f93f40e). Mike
+# ruled the fresh-run shape (2026-12-29 19:54 PT): new root, new
+# run, new anchor identity, new candidate manifest. The standing
+# root /home/hatch/covenant-lab and its 6280960 genesis (chain
+# 6a0b3e78) are NOT touched by this candidate; that as-found
+# position remains Astra's open Q3-D matter.
+LAB_ROOT = "/home/hatch/covenant-lab-r3"
 
 # role name -> (unix user, purpose)
 IDENTITIES = {
