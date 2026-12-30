@@ -265,6 +265,10 @@ class Replay:
                 self.commitments[p["operation"]] = {
                     "seq": ev["seq"], "amount": p["amount"],
                     "commitment_digest": p["commitment_digest"],
+                    # Q3-R01: the approval envelope the commitment
+                    # names in its own payload — the binding every
+                    # consumer of the order enforces.
+                    "envelope_digest": p.get("envelope_digest"),
                 }
         # The mandate state digest at each commitment's position:
         # recomputed by re-tracking the mandate transitions up to

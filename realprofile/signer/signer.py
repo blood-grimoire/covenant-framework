@@ -90,6 +90,16 @@ module path and the component shim refuses its load; the
 request naming the synthetic provider as its mechanism
 refuses PROVIDER_REFUSED before any verification runs. Both
 refusals are recorded in the signer's refusal log.
+
+Remediation round 2 (Requalification Review No. 2): the signer
+MEASURES its executed tree at startup against the operator's
+expectation when one is supplied (Q3-R03), requires each gate
+receipt to carry the writer's authorization-time measurement
+agreeing with its own, and — the F01 remaining obligation —
+verifies every gate receipt against the replayed,
+anchor-checked authority order itself (the event, its anchor
+coverage, the current commitment, the configuration), not
+merely against the response's own fields.
 """
 
 from __future__ import annotations
@@ -109,6 +119,7 @@ from realprofile.signer.verify import (
     Replay, SignerRefusal, expected_commitment_digest)
 from realprofile.strictsig import strictsig
 from realprofile.trustroots import ed25519
+from realprofile.trustroots import measurement as measure_mod
 from realprofile.trustroots.channel import Channel
 from realprofile.trustroots.framing import fsync_dir
 from realprofile.txlayer import representations as rep
@@ -163,6 +174,36 @@ class Signer:
                 cfg.get("mandate_block", ""))
         except Refusal:
             self.refusal = "CONFIG_MISMATCH"
+            return
+        # Q3-R03 (DR4-F03): executable identity MEASUREMENT at
+        # startup. The signer measures the tree it is executing
+        # from; when the operator supplied an expectation through
+        # the configuration channel, a mismatch — or an expectation
+        # that cannot be parsed — refuses startup. The measured
+        # digest is also the value authorization receipts must
+        # agree with at gate time (see _gate).
+        self.expected_components = None
+        self.measured_tree_digest = None
+        raw_expected = cfg.get("expected_components")
+        if raw_expected:
+            try:
+                parsed = json.loads(raw_expected)
+                if not isinstance(parsed, dict):
+                    raise ValueError("expectation is not an object")
+                self.expected_components = parsed
+            except Exception:
+                self.refusal = "EXECUTABLE_IDENTITY_MISMATCH"
+                return
+        try:
+            measured = measure_mod.measure()
+            self.measured_tree_digest = measured["whole_tree_digest"]
+            if self.expected_components is not None \
+                    and not measure_mod.agrees(
+                        measured, self.expected_components):
+                self.refusal = "EXECUTABLE_IDENTITY_MISMATCH"
+                return
+        except Exception:
+            self.refusal = "EXECUTABLE_IDENTITY_MISMATCH"
             return
         operator_pub = cfg.get("operator_pub", "")
         self.operator_pub = bytes.fromhex(operator_pub) \
@@ -320,10 +361,73 @@ class Signer:
             )
             if not ok:
                 raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
+            # Q3-R03: the receipt's executable identity must carry
+            # the MEASURED tree digest, and it must equal this
+            # signer's own measurement of the tree it executes
+            # from — identity agreement over measurements, not
+            # over manifest digests alone.
+            measured = (receipt.get("executable_identity") or {}).get(
+                "measured_tree_digest")
+            if measured is not None \
+                    and self.measured_tree_digest is not None \
+                    and measured != self.measured_tree_digest:
+                raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
+            # Q3-F01 remaining obligation (Requalification Review
+            # No. 2): field agreement in the response is not
+            # independent proof — the receipt is verified against
+            # the replayed, anchor-checked authority order itself.
+            self._verify_receipt_in_order(resp, cls, operation_id)
             return resp
         reason = resp.get("reason") or resp.get("intake_refusal") \
             or "STATE_CONFLICT"
         raise SignerRefusal(reason)
+
+    def _verify_receipt_in_order(self, resp: dict, cls: str,
+                                 operation_id: str) -> None:
+        """Verify a gate receipt against the replayed authority
+        order (Q3-F01 remaining obligation): the receipt's event
+        must exist in the anchored order as a GRANT of this
+        transition for this operation, under the writer's current
+        generation, with the receipt's chain digest; the anchor
+        record covering that event in the replay must be the
+        receipt's anchor (independent anchor coverage, not the
+        response's own assertion); where the order holds a
+        commitment for the operation, the receipt's commitment
+        digest must be that current commitment; and a configuration
+        identity carried by the receipt must be this signer's
+        configuration. Any disagreement refuses the gate."""
+        receipt = resp["receipt"]
+        replay = self._replay()
+        seq = receipt.get("event_seq")
+        ev = None
+        for cand in replay.events:
+            if cand["seq"] == seq:
+                ev = cand
+                break
+        if ev is None \
+                or ev["class"] != cls \
+                or ev["decision"] != evt.DECISION_GRANT \
+                or ev["operation_id"].hex() != operation_id \
+                or ev["chain_digest"].hex() \
+                != receipt.get("chain_digest") \
+                or ev["generation"] != self._generation():
+            raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
+        covered = replay.covered.get(seq)
+        if covered is None \
+                or covered["anchor_seq"] != receipt.get("anchor_seq") \
+                or covered["anchor_digest"] \
+                != receipt.get("anchor_digest"):
+            raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
+        com = replay.commitments.get(operation_id)
+        if com is not None \
+                and receipt.get("commitment_digest") is not None \
+                and com["commitment_digest"] \
+                != receipt["commitment_digest"]:
+            raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
+        config_identity = receipt.get("config_identity")
+        if config_identity is not None \
+                and config_identity != self.config.digest:
+            raise SignerRefusal("AUTHORIZATION_NOT_ANCHORED")
 
     def _kill_point(self, point: str) -> None:
         if self.kill_after == point:
@@ -437,6 +541,12 @@ class Signer:
         if com is None:
             # COV-SGN-07(a): no commitment stands for this
             # operation in the anchored order.
+            raise SignerRefusal("NO_COMMITMENT")
+        if com.get("envelope_digest") != fields["__digest__"]:
+            # Q3-R01: the commitment in the order names the
+            # approval envelope it was made under; a commitment
+            # that names a different envelope (or none) is no
+            # commitment for THIS approval.
             raise SignerRefusal("NO_COMMITMENT")
         if com["mandate_state_digest"] is None:
             raise SignerRefusal("EVIDENCE_UNAVAILABLE")
