@@ -172,6 +172,22 @@ REASONS |= {
     "EXECUTABLE_IDENTITY_MISMATCH",  # authorization-time executable identity
 }
 
+# Remediation round 2 (Stage 3 Requalification Review No. 2):
+# additional refusal reasons. Q3-R01: the commitment resolves one
+# persisted, authenticated approval binding; every failure of that
+# resolution is a named refusal, never a silent skip. Q3-R02: a
+# residue event whose original authenticated request is not retained
+# cannot be reconciled.
+REASONS |= {
+    "EVALUATION_MISSING",        # no granted evaluation binds this operation
+    "APPROVAL_BINDING_AMBIGUOUS",  # conflicting bindings for one operation
+    "ISSUANCE_INCOMPLETE",       # no completed authenticated issuance
+    "CODEC_BINDING_MISSING",     # the binding carries no codec binding
+    "TIP_UNAVAILABLE",           # no authoritative tip for the expiry check
+    "EVALUATION_UNANCHORED",     # the bound evaluation is not anchored
+    "REQUEST_ARCHIVE_MISSING",   # the original request was not retained
+}
+
 # Response classes (Stage 3 Q3-F01 remediation). A writer response is
 # exactly one of these, at the protocol/type level:
 #   (a) evaluation-granted-not-durable — an evaluation outcome before

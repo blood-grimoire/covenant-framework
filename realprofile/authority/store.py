@@ -67,6 +67,10 @@ CREATE TABLE dispositions(
   response TEXT NOT NULL,
   PRIMARY KEY(replay_actor, replay_identity)
 );
+CREATE TABLE request_archive(
+  seq INTEGER PRIMARY KEY,
+  framed BLOB NOT NULL
+);
 CREATE TABLE mandates(
   lineage TEXT PRIMARY KEY,
   state TEXT NOT NULL,
@@ -404,6 +408,39 @@ class Store:
             (replay_actor, replay_identity),
         ).fetchone()
         return json.loads(row[0]) if row else None
+
+    # -- original request archive (Q3-R02) -------------------------------
+    # Evidence, not derived state: the exact framed COVREQ1 bytes of
+    # every recorded request, retained under the event's own sequence
+    # number inside the same transaction that inserts the event.
+    # Recovery authenticates the ORIGINAL request from this archive;
+    # it never reconstructs one. The table is deliberately absent
+    # from DERIVED_TABLES: a derived-state rebuild must not touch
+    # the evidence recovery authenticates against.
+    def archive_request(self, seq: int, framed: bytes) -> None:
+        """Retain the framed request bytes for event `seq`. Runs
+        inside the caller's transaction (the event insert's)."""
+        self.conn.execute(
+            "INSERT INTO request_archive(seq, framed) VALUES(?, ?)",
+            (seq, framed),
+        )
+
+    def archived_request(self, seq: int) -> bytes | None:
+        row = self.conn.execute(
+            "SELECT framed FROM request_archive WHERE seq=?", (seq,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def registered_intents(self, envelope_digest: str) -> list[dict]:
+        """Every issuance intent for an envelope digest whose state
+        is 'registered' (a completed, authenticated issuance). The
+        commitment's binding resolution (Q3-R01) requires exactly
+        one; zero or several are both refusals there."""
+        return [dict(r) for r in self.conn.execute(
+            "SELECT * FROM issuance_intents"
+            " WHERE envelope_digest=? AND state='registered'",
+            (envelope_digest,),
+        )]
 
     def mark_anchored(self, seq: int, anchor_seq: int) -> None:
         self.conn.execute("BEGIN IMMEDIATE")
