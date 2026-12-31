@@ -2,7 +2,7 @@
 
 Sections:
   F0  The candidate manifest: deterministic generation; the
-      filed manifest (repo root, CANDIDATE-MANIFEST-2F.json)
+      filed manifest (repo root, CANDIDATE-MANIFEST-REMEDIATION-5.json)
       verifies qualifier-style — every bound digest recomputed
       from the committed tree, the live environment, and the
       book at origin/main; the governing-set digests agree with
@@ -106,7 +106,7 @@ REPO_ROOT = cm.REPO_ROOT
 # manifest (CANDIDATE-MANIFEST-2F.json) remains filed, untouched,
 # as the Stage 2 candidate's record.
 FILED_MANIFEST = os.path.join(
-    REPO_ROOT, "CANDIDATE-MANIFEST-REMEDIATION-3.json")
+    REPO_ROOT, "CANDIDATE-MANIFEST-REMEDIATION-5.json")
 BOOTSTRAP_SURFACE = (
     "/var/lib/covenant-lab/covenant-operator/bootstrap")
 try:
